@@ -2,6 +2,7 @@
 // Godot 4's PhysicsServer2D body_test_motion (recovery, cast, rest info), so the
 // cat bounces the way it does in the original game.
 #include <stddef.h>
+#include <string.h>
 
 #include "ucg.h"
 
@@ -121,18 +122,70 @@ static bool box_overlap(const Shape *s, float x0, float y0, float x1, float y1) 
     return !(s->x1 < x0 || s->x0 > x1 || s->y1 < y0 || s->y0 > y1);
 }
 
+static inline void grid_cell_range(const LevelDef *lv, float x0, float y0, float x1, float y1,
+                                   int *cx0, int *cy0, int *cx1, int *cy1) {
+    float inv = PHYS_GRID_N / (2.0f * lv->bounds);
+    int a = (int)((x0 + lv->bounds) * inv);
+    int b = (int)((y0 + lv->bounds) * inv);
+    int c = (int)((x1 + lv->bounds) * inv);
+    int d = (int)((y1 + lv->bounds) * inv);
+    *cx0 = a < 0 ? 0 : (a >= PHYS_GRID_N ? PHYS_GRID_N - 1 : a);
+    *cy0 = b < 0 ? 0 : (b >= PHYS_GRID_N ? PHYS_GRID_N - 1 : b);
+    *cx1 = c < 0 ? 0 : (c >= PHYS_GRID_N ? PHYS_GRID_N - 1 : c);
+    *cy1 = d < 0 ? 0 : (d >= PHYS_GRID_N ? PHYS_GRID_N - 1 : d);
+}
+
+// Collect unique static+dynamic shape indices overlapping [x0..x1, y0..y1] into out[].
+static int query_shapes(const LevelDef *lv, float x0, float y0, float x1, float y1, uint32_t mask,
+                        int *out, int cap) {
+    int n = 0;
+    if (lv->grid_off && lv->grid_mark && lv->nshapes > 0) {
+        uint32_t gen = ++((LevelDef *)lv)->grid_gen;
+        if (gen == 0) {
+            memset(lv->grid_mark, 0, lv->nshapes * sizeof(uint32_t));
+            gen = ++((LevelDef *)lv)->grid_gen;
+        }
+        int cx0, cy0, cx1, cy1;
+        grid_cell_range(lv, x0, y0, x1, y1, &cx0, &cy0, &cx1, &cy1);
+        for (int cy = cy0; cy <= cy1; cy++) {
+            for (int cx = cx0; cx <= cx1; cx++) {
+                int cell = cy * PHYS_GRID_N + cx;
+                int s0 = lv->grid_off[cell], s1 = lv->grid_off[cell + 1];
+                for (int k = s0; k < s1; k++) {
+                    int i = lv->grid_idx[k];
+                    if (lv->grid_mark[i] == gen) continue;
+                    lv->grid_mark[i] = gen;
+                    const Shape *s = shape_at(lv, i, mask);
+                    if (s && box_overlap(s, x0, y0, x1, y1) && n < cap) out[n++] = i;
+                }
+            }
+        }
+    } else {
+        for (int i = 0; i < lv->nshapes && n < cap; i++) {
+            const Shape *s = shape_at(lv, i, mask);
+            if (s && box_overlap(s, x0, y0, x1, y1)) out[n++] = i;
+        }
+    }
+    for (int i = lv->nshapes; i < total_shapes(lv) && n < cap; i++) {
+        const Shape *s = shape_at(lv, i, mask);
+        if (s && box_overlap(s, x0, y0, x1, y1)) out[n++] = i;
+    }
+    return n;
+}
+
 Collision phys_move_circle(const LevelDef *lv, vec2 *pos, float r, vec2 motion, uint32_t mask) {
     Collision col = {false, {0, 0}, -1, 1.0f};
     vec2 p = *pos;
+    int cand[512];
 
     // 1. recovery: push out of anything we're sinking into
     float reach = r + SAFE_MARGIN;
     for (int it = 0; it < RECOVER_STEPS; it++) {
         bool any = false;
         vec2 rec = v2(0, 0);
-        for (int i = 0; i < total_shapes(lv); i++) {
-            const Shape *s = shape_at(lv, i, mask);
-            if (!s || !box_overlap(s, p.x - reach, p.y - reach, p.x + reach, p.y + reach)) continue;
+        int nc = query_shapes(lv, p.x - reach, p.y - reach, p.x + reach, p.y + reach, mask, cand, 512);
+        for (int ci = 0; ci < nc; ci++) {
+            const Shape *s = shape_at(lv, cand[ci], mask);
             vec2 n;
             float depth = -separation(s, v2add(p, rec), reach, &n);
             if (depth > MIN_CONTACT_DEPTH) {
@@ -151,9 +204,10 @@ Collision phys_move_circle(const LevelDef *lv, vec2 *pos, float r, vec2 motion, 
         vec2 end = v2add(p, motion);
         float bx0 = fminf(p.x, end.x) - r, by0 = fminf(p.y, end.y) - r;
         float bx1 = fmaxf(p.x, end.x) + r, by1 = fmaxf(p.y, end.y) + r;
-        for (int i = 0; i < total_shapes(lv); i++) {
+        int nc = query_shapes(lv, bx0, by0, bx1, by1, mask, cand, 512);
+        for (int ci = 0; ci < nc; ci++) {
+            int i = cand[ci];
             const Shape *s = shape_at(lv, i, mask);
-            if (!s || !box_overlap(s, bx0, by0, bx1, by1)) continue;
             if (!sweep_hits(s, p, end, r)) continue;
             if (separation(s, p, r, NULL) < 0) { // stuck
                 safe = unsafe = 0;
@@ -183,22 +237,34 @@ Collision phys_move_circle(const LevelDef *lv, vec2 *pos, float r, vec2 motion, 
         }
     }
 
-    // 3. rest info at the unsafe point: the deepest contact gives the normal
+    // 3. rest info at the unsafe point: deepest contact (averaging symmetric tied corners)
     if (best >= 0) {
         vec2 at = v2add(p, v2mul(motion, unsafe));
         float deepest = -1e30f;
         vec2 n = v2(0, -1);
         int who = best;
-        for (int i = 0; i < total_shapes(lv); i++) {
+        struct { vec2 n; float d; } rests[16];
+        int nr = 0;
+        int nc = query_shapes(lv, at.x - reach, at.y - reach, at.x + reach, at.y + reach, mask, cand, 512);
+        for (int ci = 0; ci < nc; ci++) {
+            int i = cand[ci];
             const Shape *s = shape_at(lv, i, mask);
-            if (!s || !box_overlap(s, at.x - reach, at.y - reach, at.x + reach, at.y + reach)) continue;
             vec2 nn;
             float depth = -separation(s, at, reach, &nn);
-            if (depth > deepest && depth > 0) {
-                deepest = depth;
-                n = nn;
-                who = i;
+            if (depth > 0) {
+                if (nr < 16) rests[nr].n = nn, rests[nr].d = depth, nr++;
+                if (depth > deepest) {
+                    deepest = depth;
+                    n = nn;
+                    who = i;
+                }
             }
+        }
+        if (nr > 1 && deepest > 0) {
+            vec2 sum = v2(0, 0);
+            for (int k = 0; k < nr; k++)
+                if (rests[k].d >= deepest - 0.1f) sum = v2add(sum, rests[k].n);
+            if (v2len2(sum) > 1e-6f) n = v2norm(sum);
         }
         col.hit = true;
         col.normal = n;
@@ -220,9 +286,10 @@ Collision phys_move_circle(const LevelDef *lv, vec2 *pos, float r, vec2 motion, 
 }
 
 bool phys_point_solid(const LevelDef *lv, vec2 p, uint32_t mask) {
-    for (int i = 0; i < total_shapes(lv); i++) {
-        const Shape *s = shape_at(lv, i, mask);
-        if (!s || p.x < s->x0 || p.x > s->x1 || p.y < s->y0 || p.y > s->y1) continue;
+    int cand[256];
+    int nc = query_shapes(lv, p.x, p.y, p.x, p.y, mask, cand, 256);
+    for (int ci = 0; ci < nc; ci++) {
+        const Shape *s = shape_at(lv, cand[ci], mask);
         if (s->kind == SHAPE_CIRCLE) {
             if (v2len2(v2sub(p, s->c)) < s->r * s->r) return true;
         } else if (point_in_poly(s, p)) {

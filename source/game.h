@@ -352,7 +352,10 @@ typedef struct {
     int coaster_coins, coaster_target, coaster_timer, coaster_step;
     float coaster_speed, coaster_spawn_x, coaster_screen_edge, coaster_kill_x;
     float coaster_slot_y[4];
+    bool coaster_warn_coin[4], coaster_warn_ghost[4];
+    uint32_t coaster_warn_sfx;
     struct { vec2 pos; bool active, is_ghost; int slot; } coaster_objs[24];
+    int jump_death_buffer;
     bool wizard_on, wizard_wind_on;
     vec2 wizard_pos;
     int wizard_spr, wizard_hp, wizard_cast_t;

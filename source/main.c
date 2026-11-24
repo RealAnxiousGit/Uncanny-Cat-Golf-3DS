@@ -50,8 +50,12 @@ static int spr_find(const char *name) {
 static C2D_SpriteSheet sheet_load(const char *path) {
     size_t n;
     void *b = prefetch_take(path, &n);
-    if (!b) return C2D_SpriteSheetLoad(path);
-    C2D_SpriteSheet s = C2D_SpriteSheetLoadFromMem(b, n);
+    C2D_SpriteSheet s = b ? C2D_SpriteSheetLoadFromMem(b, n) : C2D_SpriteSheetLoad(path);
+    if (!s) {
+        audio_evict_unused(6 * 1024 * 1024);
+        prefetch_drop();
+        s = b ? C2D_SpriteSheetLoadFromMem(b, n) : C2D_SpriteSheetLoad(path);
+    }
     free(b);
     return s;
 }
@@ -273,7 +277,7 @@ static int cur_world, cur_level, sel_world, sel_cursor, sel_scroll;
 static Game game;
 static LevelDef level;
 static bool level_loaded;
-static int main_cursor = 0, pthru_cursor = 0, make_cursor = 0;
+static int main_cursor = 0, pthru_cursor = 0, make_cursor = 0, make_page = 0;
 static uint32_t make_mods = 0;
 static bool make_peak = false;
 static int villa_cursor = 0, cost_cursor = 0, cost_scroll = 0;
@@ -316,7 +320,7 @@ static vec2 last_touch;
 static bool dragging;
 static int pause_cursor, set_cursor, set_scroll;
 enum { STOUCH_NONE, STOUCH_PENDING, STOUCH_SCROLL, STOUCH_SLIDER };
-static float btn_alpha[3] = {1, 1, 1}; // how see-through each course button is (pause, restart, skip)
+static float btn_alpha[4] = {1, 1, 1, 1}; // how see-through each course button is (pause, restart, skip, zoom)
 static int set_touch, set_touch_row; // stylus in settings: tap, list drag or slider drag
 static float set_pos, set_touch_pos, set_vel, set_last_y; // the list's scroll in pixels, drag start, fling speed
 static vec2 set_touch_at;
@@ -423,7 +427,8 @@ static bool start_level_mode(int w, int l, int mode) {
     for (int i = 0; i < level.nobjs; i++) {
         if (level.objs[i].type == OBJ_GOAL) goal_flag = obj_param(&level.objs[i], "has_flag", 1) != 0;
         bool alt = level.objs[i].type == OBJ_LIGHTS ||
-                   (level.objs[i].type == OBJ_FAKEGOAL && obj_param(&level.objs[i], "alt", 0) != 0);
+                   (level.objs[i].type == OBJ_FAKEGOAL && obj_param(&level.objs[i], "alt", 0) != 0) ||
+                   (level.flags & LF_SWITCH_BG) != 0;
         if (alt && !floor_u2) {
             level_rel(path, sizeof(path), w, l, "_u2.t3x");
             floor_u2 = sheet_load(path);
@@ -703,8 +708,13 @@ static void play_events(uint64_t ev) {
         pthru_flush();
     }
     if (ev & EV_COASTER_START) sfx_play("gimmicks/coaster.ogg", 1, 1);
+    if (game.coaster_warn_sfx & 0x0Fu) sfx_play("gimmicks/coaster_indicator_coin.ogg", 1, 1);
+    if (game.coaster_warn_sfx & 0xF0u) sfx_play("gimmicks/coaster_indicator_ghost.ogg", 1, 1);
     if (ev & EV_CAUGHT && set.jumpscares != 2) {
-        if (set.jumpscares == 0) play_jumpscare_sfx();
+        if (set.jumpscares == 0) {
+            if (game.death_type == DEATH_HORSE) sfx_play("ghost/horseJumpscare.ogg", 1, 1);
+            else play_jumpscare_sfx();
+        }
         jumpscare_t = 50;
     }
     if (ev & EV_BACKROOMS) music_play(-2);
@@ -1014,9 +1024,13 @@ static void button(float x, float y, float w, float h, const char *label, bool h
     button_box(x, y, w, h, hl);
     ui_z = z + 0.002f;
     float sz = h >= 30 ? 0.5f : 0.44f;
+    int lines = 1;
+    for (const char *p = label; *p; p++) if (*p == '\n') lines++;
+    if (lines > 1 && sz * lf_sys * lines > h - 6.0f)
+        sz = (h - 6.0f) / (lf_sys * lines);
     C2D_Font keep = cur_font;
     cur_font = font_ui;
-    text_ol(x + w / 2, y + h / 2 - sz * lf_sys * 0.5f, sz, grey(hl ? 0.95f : 0.875f), C2D_AlignCenter, label);
+    text_ol(x + w / 2, y + h / 2 - sz * lf_sys * (lines * 0.5f), sz, grey(hl ? 0.95f : 0.875f), C2D_AlignCenter, label);
     cur_font = keep;
     ui_z = z;
 }
@@ -1139,7 +1153,7 @@ static bool course_under(float x, float y, float w, float h) {
 static void draw_course(void) {
     float k = course_scale();
     C2D_DrawRectSolid(0, 0, 0, BOT_W, SCR_H, C2D_Color32(0, 0, 0, 255));
-    bool alt = (game.lights_out || game.alt_floor) && floor_u2;
+    bool alt = (game.lights_out || game.alt_floor || ((level.flags & LF_SWITCH_BG) && game.switch_state == 1)) && floor_u2;
     C2D_SpriteSheet fu = alt ? floor_u2 : floor_u;
     C2D_SpriteSheet fo = alt ? floor_o2 : floor_o;
     if (fu) {
@@ -1147,6 +1161,33 @@ static void draw_course(void) {
         float cw = 2 * level.bounds * k, s = cw / level.image_size;
         if (game.mirror_active) C2D_DrawImageAt(img, course_left() + cw, course_top(), 0.1f, NULL, -s, s);
         else C2D_DrawImageAt(img, course_left(), course_top(), 0.1f, NULL, s, s);
+    }
+    if (game.coaster_on) {
+        // 3-18 Chuckle Coaster: animated scrolling rails/scenery & lane warnings
+        float l = course_left(), cw = 2 * level.bounds * k;
+        if (game.coaster_started) {
+            float scroll = fmodf(rainbow_t * 280.0f, 32.0f);
+            vec2 track_top = world_to_screen(v2(-level.bounds, 12.0f));
+            vec2 track_bot = world_to_screen(v2(-level.bounds, 165.0f));
+            C2D_DrawRectSolid(l, track_top.y, 0.12f, cw, track_bot.y - track_top.y, C2D_Color32(36, 72, 108, 175));
+            for (int sl = 0; sl < 4; sl++) {
+                float ly = world_to_screen(v2(0, game.coaster_slot_y[sl])).y;
+                C2D_DrawRectSolid(l, ly - 1, 0.13f, cw, 2, C2D_Color32(200, 220, 240, 120));
+                for (float rx = l - scroll; rx < l + cw; rx += 32.0f)
+                    C2D_DrawRectSolid(rx, ly - 4, 0.13f, 4, 8, C2D_Color32(160, 110, 60, 180));
+            }
+        }
+        ui_z = 0.72f;
+        for (int sl = 0; sl < 4; sl++) {
+            vec2 wp = world_to_screen(v2(level.bounds - 24.0f, game.coaster_slot_y[sl]));
+            if (game.coaster_warn_ghost[sl] && (((int)(rainbow_t * 14)) % 2 == 0))
+                draw_spr(spr_find("coaster_warn_ghost"), wp, k * 0.9f, k * 0.9f, WHITE, 0);
+            else if (game.coaster_warn_coin[sl] && (((int)(rainbow_t * 12)) % 2 == 0))
+                draw_spr(spr_find("coaster_warn_coin"), wp, k * 0.9f, k * 0.9f, WHITE, 0);
+        }
+        char cb[32];
+        snprintf(cb, sizeof(cb), "Coins: %d / %d", game.coaster_coins, game.coaster_target);
+        text_ol(l + 8, 6, 0.44f, C2D_Color32(255, 240, 90, 255), 0, cb);
     }
     // fixed depths, bottom to top (goal.tscn: hole and flag under player.tscn's cat); citro2d keeps the
     // higher depth in front whatever the drawing order
@@ -1390,8 +1431,8 @@ static void draw_course(void) {
     // the cat or anything else is behind one
     ui_z = 0.85f;
     float px = strip_x(2, 36), rx = strip_x(282, 36);
-    float bx[3] = {px, rx, rx}, by[3] = {4, 4, 196};
-    for (int b = 0; b < 3; b++) {
+    float bx[4] = {px, rx, rx, px}, by[4] = {4, 4, 196, 196};
+    for (int b = 0; b < 4; b++) {
         float want = set.zoom && course_under(bx[b], by[b], 36, 40) ? 0.35f : 1;
         btn_alpha[b] += (want - btn_alpha[b]) * 0.2f;
         if (fabsf(want - btn_alpha[b]) < 0.01f) btn_alpha[b] = want;
@@ -1400,10 +1441,13 @@ static void draw_course(void) {
     button_box(px, 4, 36, 40, false);
     btn_alpha_now = btn_alpha[1];
     button_box(rx, 4, 36, 40, false);
+    btn_alpha_now = btn_alpha[3];
+    button_box(px, 196, 36, 40, set.zoom);
     ui_z = 0.86f;
     draw_hud("pause_icon", px + 18, 24, 0.3f, C2D_Color32f(1, 1, 1, btn_alpha[0]));
     text(rx + 18, 24 - 0.85f * lf_sys * 0.5f, 0.85f, C2D_Color32f(0.2f, 0.2f, 0.2f, btn_alpha[1]), C2D_AlignCenter,
          ""); // the Y button
+    text_ol(px + 18, 206, 0.34f, C2D_Color32f(1, 1, 1, btn_alpha[3]), C2D_AlignCenter, set.zoom ? "FIT" : "ZOOM");
     if (!(level.flags & LF_UNSKIPPABLE)) {
         ui_z = 0.85f;
         btn_alpha_now = btn_alpha[2];
@@ -1417,6 +1461,28 @@ static void draw_course(void) {
                               C2D_Color32f(1, 0.98f, 0.4f, btn_alpha[2]));
     }
     btn_alpha_now = 1;
+    if (game.pstate == PS_WINFAKE) {
+        ui_z = 0.92f;
+        if (game.winfake_count < 120) {
+            float t = clampf(game.winfake_count / 90.0f, 0.0f, 1.0f);
+            float y = lerpf(-90.0f, 44.0f, t);
+            C2D_DrawRectSolid(20, y, ui_z, BOT_W - 40, 120, C2D_Color32(30, 30, 60, 235));
+            ui_z = 0.93f;
+            text_ol(BOT_W / 2.0f, y + 36, 0.72f, C2D_Color32(255, 240, 80, 255), C2D_AlignCenter, "STAGE CLEAR!");
+        } else {
+            int pulse = (int)(110 + 70 * sinf(rainbow_t * 14.0f));
+            C2D_DrawRectSolid(0, 0, ui_z, BOT_W, SCR_H, C2D_Color32(pulse, 0, 0, 215));
+            ui_z = 0.93f;
+            float jx = (rand() % 5) - 2.0f, jy = (rand() % 5) - 2.0f;
+            text_ol(BOT_W / 2.0f + jx, 18 + jy, 0.58f, C2D_Color32(255, 70, 70, 255), C2D_AlignCenter,
+                    tr("GAME_HorseWarning"));
+            if (((game.winfake_count / 12) % 2) == 0)
+                draw_spr(spr_find("horse_alert"), v2(BOT_W / 2.0f, 108), 0.75f, 0.75f, WHITE, 0);
+            draw_spr(spr_find("horse_face"), v2(BOT_W / 2.0f, 126), 0.72f, 0.72f,
+                     C2D_Color32(255, 220, 220, 220), 0);
+            text_ol_wrap(BOT_W / 2.0f, 178, 0.40f, WHITE, C2D_AlignCenter, BOT_W - 32, tr("GAME_HorseInfo"));
+        }
+    }
     if (game.blue > 0) C2D_DrawRectSolid(0, 0, 0.96f, BOT_W, SCR_H, C2D_Color32f(0, 0, 1, 0.392f * game.blue));
 }
 
@@ -1477,7 +1543,11 @@ static void draw_top_hud(void) {
             else text_ol(8, 80, sz, WHITE, 0, b);
         }
         snprintf(b, sizeof(b), "Level by: %s", level.author);
-        text_ol(90, 104, 0.38f, WHITE, C2D_AlignCenter, b);
+        {
+            float sz = 0.38f, w = str_width(sz, b);
+            if (w > 122) sz = fmaxf(0.22f, sz * 122 / w);
+            text_ol(8, 104, sz, WHITE, 0, b);
+        }
         // strokes, with the rainbow fading as strokes go over par (level.gd)
         float mod = 0.5f;
         if (game.strokes > game.par) mod = fmaxf(0, 0.5f - 0.05f * (game.strokes - game.par));
@@ -1665,10 +1735,15 @@ static void draw_select(void) {
     cur_font = font_ui;
     ol_color = BLUE;
     snprintf(key, sizeof(key), "GAME_World%d", sel_world);
-    text_ol(GRID_X + GRID_COLS * CELL / 2, 6, 0.62f, WHITE, C2D_AlignCenter,
-            sel_world == MG_WORLD ? tr("MENU_Minigames") : tr(key));
+    {
+        const char *wt = sel_world == MG_WORLD ? tr("MENU_Minigames") : tr(key);
+        float sz = 0.56f, w = str_width(sz, wt);
+        if (w > 156) sz = fmaxf(0.32f, sz * 156 / w);
+        text_ol(152, 4 + (28 - sz * lf_sys) * 0.5f, sz, WHITE, C2D_AlignCenter, wt);
+    }
     ol_color = BLACK;
-    button(232, 4, 84, 28, tr("MENU_Settings"), false);
+    button(4, 4, 64, 28, "Back", false);
+    button(236, 4, 80, 28, tr("MENU_Settings"), false);
     // the grid
     int n = sel_world == MG_WORLD ? 0 : wcount[sel_world];
     if (sel_world == MG_WORLD) draw_minigame_rows();
@@ -1772,11 +1847,11 @@ static void draw_select_top(void) {
 
 // ---------------------------------------------------------------- pause
 // pause_menu.tscn: dark and red-tinted overlays, paused_new.png, default buttons
-#define PAUSE_X 50.0f
-#define PAUSE_Y 92.0f
-#define PAUSE_W 220.0f
-#define PAUSE_H 32.0f
-#define PAUSE_STEP 36.0f
+#define PAUSE_X 40.0f
+#define PAUSE_Y 80.0f
+#define PAUSE_W 240.0f
+#define PAUSE_H 36.0f
+#define PAUSE_STEP 40.0f
 
 static void draw_pause_items(const char *const *items, int n) {
     C2D_DrawRectSolid(0, 0, 0.9f, BOT_W, SCR_H, C2D_Color32f(0, 0, 0, 0.39f));
@@ -2379,12 +2454,12 @@ static const char *const PRELOAD[] = {
     "player/notif.ogg", "player/water_death.ogg", "player/water_splash1.ogg", "player/water_splash2.ogg",
     "player/water_splash3.ogg", "collectibles/coin.ogg", "collectibles/key.ogg", "block/dblock.ogg",
     "block/keydoor.ogg", "enemy/skullDeath.ogg", "collectibles/boost.ogg", "gimmicks/jump_pad.ogg",
-    "enemy/carDeath.ogg", "enemy/carHorn1.ogg", "enemy/carHorn2.ogg", "gimmicks/policesiren.ogg",
+    "enemy/carDeath.ogg", "enemy/carHorn1.ogg", "enemy/carHorn2.ogg",
     "gimmicks/spotlight.ogg", "block/switch.ogg", "gimmicks/dog_goal.ogg", "gimmicks/dog.ogg",
     "enemy/chuckleDeath.ogg", "gimmicks/ash_baby_jumpscare.ogg", "collectibles/smileyring.ogg", "collectibles/smileycoin.ogg",
     "collectibles/smileyWin.ogg", "collectibles/smileyFail.ogg", "collectibles/smileytimer.ogg", "gimmicks/slots_jackpot.ogg", "gimmicks/wow.ogg", "gimmicks/slots_fine.ogg",
     "gimmicks/slots_question.ogg", "menu/phone_accept.ogg", "gimmicks/slots_look.ogg", "gimmicks/slots_blue.ogg",
-    "gimmicks/slots_bad.ogg", "gimmicks/slots_dead.ogg", "gimmicks/slots_fail.ogg", "ghost/defaultJumpscare.ogg", "game/deathOB.ogg",
+    "gimmicks/slots_bad.ogg", "gimmicks/slots_dead.ogg", "gimmicks/slots_fail.ogg", "ghost/defaultJumpscare.ogg", "ghost/horseJumpscare.ogg", "game/deathOB.ogg",
     "game/levelStart.ogg", "game/levelWin.ogg", "game/resultsDrumroll.ogg", "game/rankAtrocious.ogg",
     "game/rankErm.ogg", "game/rankOK.ogg", "game/rankPeak.ogg", "game/rankSwag.ogg",
     "gimmicks/screamsOfDeadPeople.ogg", "minigame/meowl_die.ogg",
@@ -2424,31 +2499,6 @@ static void boot_finish(void) { // whatever is left, before the game shows (wait
     while (behind_done < NBEHIND) boot_piece(behind_done++);
 }
 
-// ---------------------------------------------------------------- the Oops screen
-// When the game's files are in neither sdmc:/3ds/Uncanny Cat Golf/ nor the 3dsx: an upset cat, the
-// message and a sad trombone, all from romfs:/port/ (tools/convert/credits.py). START quits.
-static void oops_screen(bool wrong_version) {
-    C2D_SpriteSheet sheet = NULL;
-    load_sheet(&sheet, "romfs:/port/oops.t3x", "romfs:/port/oops.txt");
-    audio_init();
-    sfx_play("romfs:/port/oops.wav", 1, 1);
-    while (aptMainLoop()) {
-        hidScanInput();
-        if (hidKeysDown() & KEY_START) break;
-        C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
-        C2D_TargetClear(top, C2D_Color32(0, 0, 0, 255));
-        C2D_TargetClear(bot, C2D_Color32(0, 0, 0, 255));
-        C2D_SceneBegin(top);
-        ui_z = 0.5f;
-        draw_hud("oops_top", 0, 0, 1, WHITE);
-        C2D_SceneBegin(bot);
-        draw_hud(wrong_version ? "oops_version" : "oops_bottom", 0, 0, 1, WHITE);
-        C3D_FrameEnd(0);
-    }
-    audio_exit();
-    if (sheet) C2D_SpriteSheetFree(sheet);
-}
-
 int main(void) {
     romfsInit();
     gfxInitDefault();
@@ -2469,7 +2519,6 @@ int main(void) {
     lf_sys = C2D_FontGetInfo(NULL)->lineFeed;
     int found = data_find();
     if (found != DATA_OK) {
-        oops_screen(found == DATA_WRONG_VERSION);
         save_exit();
         C2D_TextBufDelete(tbuf);
         C2D_Fini();
@@ -2563,7 +2612,8 @@ int main(void) {
             bool play = kd & KEY_A;
             if (kd & KEY_SELECT) go(TR_SETTINGS, ST_SELECT, 0);
             else if (tdown) {
-                if (tap_box(touch, 232, 4, 84, 28)) go(TR_SETTINGS, ST_SELECT, 0);
+                if (tap_box(touch, 4, 4, 64, 28)) go(TR_MAIN_MENU, 0, 0);
+                else if (tap_box(touch, 236, 4, 80, 28)) go(TR_SETTINGS, ST_SELECT, 0);
                 else if (tap_box(touch, WBTN_X, 44, 60, 40)) dw = -1;
                 else if (tap_box(touch, WBTN_X, 90, 60, 40)) dw = 1;
                 else if (v2len(v2sub(touch, v2(GO_X, GO_Y))) < 32) {
@@ -2631,7 +2681,7 @@ int main(void) {
             int pick = (kd & KEY_A) ? main_cursor : -1;
             if (tdown)
                 for (int i = 0; i < 4; i++)
-                    if (tap_box(touch, 40, 54 + i * 42, 240, 36)) pick = i;
+                    if (tap_box(touch, 30, 48 + i * 46, 260, 40)) pick = i;
             if (pick == 0) go(TR_PTHRU_SELECT, 0, 0);
             else if (pick == 1) {
                 if (g_save.unlocks[UL_MODE_ENDLESS]) go(TR_ENDLESS_START, 0, 0);
@@ -2640,18 +2690,25 @@ int main(void) {
             else if (pick == 3) go(TR_SETTINGS, ST_MAIN_MENU, 0);
             if (kd & KEY_START) break;
         } else if (state == ST_PTHRU_SELECT) {
-            if (kd & KEY_DOWN) pthru_cursor = (pthru_cursor + 1) % MAX_PTHRUS;
-            if (kd & KEY_UP) pthru_cursor = (pthru_cursor + MAX_PTHRUS - 1) % MAX_PTHRUS;
+            if (kd & KEY_DOWN) pthru_cursor = (pthru_cursor + 2) % MAX_PTHRUS;
+            if (kd & KEY_UP) pthru_cursor = (pthru_cursor + MAX_PTHRUS - 2) % MAX_PTHRUS;
+            if (kd & KEY_RIGHT) pthru_cursor = (pthru_cursor + 1) % MAX_PTHRUS;
+            if (kd & KEY_LEFT) pthru_cursor = (pthru_cursor + MAX_PTHRUS - 1) % MAX_PTHRUS;
+            bool open_now = false;
             if (tdown) {
-                for (int i = 0; i < MAX_PTHRUS; i++)
-                    if (tap_box(touch, 16, 34 + i * 28, 288, 25)) pthru_cursor = i;
-                if (tap_box(touch, 12, 206, 92, 28) && g_save.pthrus[pthru_cursor].used) {
-                    g_save.active_pthru = pthru_cursor;
-                    go(TR_SELECT, 0, 0);
-                } else if (tap_box(touch, 114, 206, 92, 28)) go(TR_PTHRU_MAKE, 0, 0);
-                else if (tap_box(touch, 216, 206, 92, 28)) go(TR_MAIN_MENU, 0, 0);
+                for (int i = 0; i < MAX_PTHRUS; i++) {
+                    float x = 12 + (i % 2) * 150, y = 34 + (i / 2) * 54;
+                    if (tap_box(touch, x, y, 146, 48)) {
+                        if (pthru_cursor == i && g_save.pthrus[i].used) open_now = true;
+                        pthru_cursor = i;
+                        sfx_play("player/grab.ogg", 1, 1);
+                    }
+                }
+                if (tap_box(touch, 12, 200, 92, 34) && g_save.pthrus[pthru_cursor].used) open_now = true;
+                else if (tap_box(touch, 114, 200, 92, 34)) go(TR_PTHRU_MAKE, 0, 0);
+                else if (tap_box(touch, 216, 200, 92, 34)) go(TR_MAIN_MENU, 0, 0);
             }
-            if ((kd & KEY_A) && g_save.pthrus[pthru_cursor].used) {
+            if (open_now || ((kd & KEY_A) && g_save.pthrus[pthru_cursor].used)) {
                 g_save.active_pthru = pthru_cursor;
                 go(TR_SELECT, 0, 0);
             }
@@ -2663,13 +2720,18 @@ int main(void) {
             if (kd & KEY_UP) make_cursor = (make_cursor + 11) % 13;
             if (kd & KEY_RIGHT) make_cursor = (make_cursor + 1) % 13;
             if (kd & KEY_LEFT) make_cursor = (make_cursor + 12) % 13;
+            if (make_cursor < 12) make_page = make_cursor / 6;
             int tog = (kd & KEY_A) ? make_cursor : -1;
             if (tdown) {
-                for (int i = 0; i < 11; i++)
-                    if (tap_box(touch, 10 + (i % 2) * 152, 30 + (i / 2) * 28, 148, 25)) tog = i;
-                if (tap_box(touch, 162, 30 + 5 * 28, 148, 25)) tog = 11;
-                if (tap_box(touch, 16, 206, 138, 28)) tog = 12;
-                if (tap_box(touch, 166, 206, 138, 28)) go(TR_PTHRU_SELECT, 0, 0);
+                if (tap_box(touch, 160, 4, 72, 28)) make_page = 0;
+                else if (tap_box(touch, 236, 4, 72, 28)) make_page = 1;
+                for (int k = 0; k < 6; k++) {
+                    int i = make_page * 6 + k;
+                    if (i <= 11 && tap_box(touch, 12 + (k % 2) * 150, 40 + (k / 2) * 48, 146, 42))
+                        tog = make_cursor = i;
+                }
+                if (tap_box(touch, 12, 198, 170, 36)) tog = 12;
+                if (tap_box(touch, 192, 198, 116, 36)) go(TR_PTHRU_SELECT, 0, 0);
             }
             if (tog >= 0 && tog < 11 && g_save.unlocks[MOD_LIST[tog].ul]) make_mods ^= MOD_LIST[tog].bit;
             else if (tog == 11 && g_save.unlocks[UL_PEAK_HUNTER]) make_peak = !make_peak;
@@ -2694,12 +2756,14 @@ int main(void) {
                     go(TR_SELECT, 0, 0);
             }
         } else if (state == ST_VILLA) {
-            if (kd & KEY_DOWN) villa_cursor = (villa_cursor + 1) % 6;
-            if (kd & KEY_UP) villa_cursor = (villa_cursor + 5) % 6;
+            if (kd & KEY_DOWN) villa_cursor = (villa_cursor + 2) % 6;
+            if (kd & KEY_UP) villa_cursor = (villa_cursor + 4) % 6;
+            if (kd & KEY_RIGHT) villa_cursor = (villa_cursor + 1) % 6;
+            if (kd & KEY_LEFT) villa_cursor = (villa_cursor + 5) % 6;
             int pick = (kd & KEY_A) ? villa_cursor : -1;
             if (tdown)
                 for (int i = 0; i < 6; i++)
-                    if (tap_box(touch, 40, 18 + i * 36, 240, 31)) pick = i;
+                    if (tap_box(touch, 12 + (i % 2) * 150, 36 + (i / 2) * 64, 146, 56)) pick = villa_cursor = i;
             if (pick == 0) { if (g_save.unlocks[UL_EX_COSTUMES]) go(TR_COSTUMES, 0, 0); }
             else if (pick == 1) { if (g_save.unlocks[UL_EX_SOUNDTEST]) go(TR_SOUND_TEST, 0, 0); }
             else if (pick == 2) { if (g_save.unlocks[UL_EX_PHONE]) go(TR_PHONE, 0, 0); }
@@ -2712,9 +2776,15 @@ int main(void) {
             int pick = (kd & KEY_A) ? cost_cursor : -1;
             if (tdown) {
                 for (int r = 0; r < 5; r++)
-                    if (cost_scroll + r < g_ncostumes && tap_box(touch, 20, 34 + r * 33, 280, 29))
+                    if (cost_scroll + r < g_ncostumes && tap_box(touch, 12, 34 + r * 33, 248, 29))
                         pick = cost_cursor = cost_scroll + r;
-                if (tap_box(touch, 20, 204, 280, 28)) go(TR_VILLA, 0, 0);
+                if (tap_box(touch, 266, 34, 42, 76) && cost_scroll > 0) {
+                    cost_scroll--;
+                    if (cost_cursor >= cost_scroll + 5) cost_cursor = cost_scroll + 4;
+                } else if (tap_box(touch, 266, 118, 42, 76) && cost_scroll + 5 < g_ncostumes) {
+                    cost_scroll++;
+                    if (cost_cursor < cost_scroll) cost_cursor = cost_scroll;
+                } else if (tap_box(touch, 12, 200, 296, 34)) go(TR_VILLA, 0, 0);
             }
             if (cost_cursor < cost_scroll) cost_scroll = cost_cursor;
             if (cost_cursor >= cost_scroll + 5) cost_scroll = cost_cursor - 4;
@@ -2731,15 +2801,21 @@ int main(void) {
             int pick = (kd & KEY_A) ? st_cursor : -1;
             if (tdown) {
                 for (int r = 0; r < 5; r++)
-                    if (st_scroll + r < g_nsongs && tap_box(touch, 16, 10 + r * 34, 288, 30))
+                    if (st_scroll + r < g_nsongs && tap_box(touch, 12, 10 + r * 34, 248, 30))
                         pick = st_cursor = st_scroll + r;
-                if (tap_box(touch, 16, 190, 90, 36) && st_playing >= 0) {
+                if (tap_box(touch, 266, 10, 42, 80) && st_scroll > 0) {
+                    st_scroll--;
+                    if (st_cursor >= st_scroll + 5) st_cursor = st_scroll + 4;
+                } else if (tap_box(touch, 266, 96, 42, 80) && st_scroll + 5 < g_nsongs) {
+                    st_scroll++;
+                    if (st_cursor < st_scroll) st_cursor = st_scroll;
+                } else if (tap_box(touch, 12, 188, 92, 40) && st_playing >= 0) {
                     st_paused = !st_paused;
                     music_set_paused(st_paused);
-                } else if (tap_box(touch, 114, 190, 104, 36)) {
+                } else if (tap_box(touch, 110, 188, 112, 40)) {
                     st_pause_mix = !st_pause_mix;
                     music_set_pitch(st_pause_mix ? 0.75f : 1.0f);
-                } else if (tap_box(touch, 226, 190, 78, 36)) {
+                } else if (tap_box(touch, 228, 188, 80, 40)) {
                     music_set_pitch(1.0f);
                     go(TR_VILLA, 0, 0);
                 }
@@ -2759,13 +2835,18 @@ int main(void) {
                 else sfx_play("menu/phone_accept.ogg", 1, 1);
             }
             if (tdown) {
-                static const char KCH[12] = {'1','2','3','4','5','6','7','8','9','*','0','#'};
-                for (int r = 0; r < 4; r++)
-                    for (int c = 0; c < 3; c++)
-                        if (tap_box(touch, 40 + c * 82, 12 + r * 42, 76, 36)) {
-                            phone_press(&phone, KCH[r * 3 + c]);
-                            sfx_play("player/grab.ogg", 1, 1);
-                        }
+                if (phone.phase == PHONE_IN_CALL && hit_box(touch, 40, 12, 240, 168)) {
+                    phone_next(&phone, tr);
+                    if (phone.phase == PHONE_IDLE) music_play_file("musPhone.ogg", true, 0);
+                } else {
+                    static const char KCH[12] = {'1','2','3','4','5','6','7','8','9','*','0','#'};
+                    for (int r = 0; r < 4; r++)
+                        for (int c = 0; c < 3; c++)
+                            if (tap_box(touch, 40 + c * 82, 12 + r * 42, 76, 36)) {
+                                phone_press(&phone, KCH[r * 3 + c]);
+                                sfx_play("player/grab.ogg", 1, 1);
+                            }
+                }
                 if (tap_box(touch, 24, 190, 86, 38)) phone_del(&phone);
                 else if (tap_box(touch, 116, 190, 96, 38)) {
                     if (phone.phase == PHONE_IN_CALL) {
@@ -2788,6 +2869,10 @@ int main(void) {
                 if (tap_box(touch, 20, 200, 90, 32)) credits_room = (credits_room + 3) % 4;
                 else if (tap_box(touch, 115, 200, 90, 32)) go(TR_VILLA, 0, 0);
                 else if (tap_box(touch, 210, 200, 90, 32)) credits_room = (credits_room + 1) % 4;
+            }
+            if (theld && hit_box(touch, 24, 24, 272, 168)) {
+                credits_pos.x = clampf(touch.x, 36, 284);
+                credits_pos.y = clampf(touch.y, 36, 184);
             }
             if (kd & (KEY_B | KEY_START)) go(TR_VILLA, 0, 0);
         } else if (state == ST_SETTINGS) {
@@ -2814,7 +2899,9 @@ int main(void) {
                 on_course = v2len(v2sub(c, touch)) < fmaxf(22.0f, 24 * course_scale());
             }
             bool pause_btn = tdown && hit_box(touch, strip_x(0, 40), 0, 40, 48);
-            if (kd & KEY_L) { // switch between the zoomed and the whole-course view
+            bool zoom_btn = tdown && hit_box(touch, strip_x(0, 40), 192, 40, 48);
+            if ((kd & KEY_L) || zoom_btn) { // switch between the zoomed and the whole-course view
+                if (zoom_btn) press_mark(strip_x(2, 36), 196, 36, 40);
                 set.zoom = !set.zoom;
                 save_settings();
                 camera_follow(game.pos, true);
@@ -2824,7 +2911,7 @@ int main(void) {
             if (pause_btn) press_mark(strip_x(2, 36), 4, 36, 40);
             if (restart_btn) press_mark(strip_x(282, 36), 4, 36, 40);
             // in the zoomed view the buttons sit over the course, so a touch on one is not a shot
-            bool on_button = pause_btn || restart_btn ||
+            bool on_button = pause_btn || restart_btn || zoom_btn ||
                              (!(level.flags & LF_UNSKIPPABLE) && hit_box(touch, strip_x(280, 40), 192, 40, 48));
             if (tdown && on_course && !(set.zoom && on_button)) dragging = true;
             in.mouse = touch_to_viewport(last_touch);
@@ -2905,6 +2992,14 @@ int main(void) {
                     }
                     play_events(game.events);
                     play_thought(game.thought);
+                    if (game.pstate == PS_WINFAKE) {
+                        if (game.winfake_count == 1) sfx_play("game/levelWin.ogg", 1, 0.58f);
+                        else if (game.winfake_count == 120) {
+                            music_play(-1);
+                            sfx_play("gimmicks/boss_alarm.ogg", 1, 1);
+                            thoughts_play("Horse");
+                        }
+                    }
                     if (game.events & EV_WIN) {
                         if (in_endless) {
                             endless_switch(&endless, 0, game.final_score, level.on_time, game.goal_pos);
@@ -2930,7 +3025,8 @@ int main(void) {
                     }
                 } else {
                     if (game.progress == PROG_RESET || game.progress == PROG_WIN_RESET) go(TR_START, cur_world, cur_level);
-                    else if (game.progress == PROG_SKIP || game.progress == PROG_GOLDEN_TEE) go(TR_NEXT, 0, 0);
+                    else if (game.progress == PROG_SKIP || game.progress == PROG_GOLDEN_TEE || game.progress == PROG_NORMAL)
+                        go(TR_NEXT, 0, 0);
                 }
             }
             if (in.pause_pressed && state == ST_PLAY && tr_phase != 1) {

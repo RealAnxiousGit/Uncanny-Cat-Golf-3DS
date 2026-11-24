@@ -116,7 +116,7 @@ def convert_levels(project, tc, out, worlds, report):
             name = f[:-5]
             t = time.time()
             info = L.convert_level(project, tc, "%s/%s" % (wdir, f), out_dir, name, report)
-            for suffix, fmt in (("_u", "rgb565"), ("_o", "rgba8"), ("_u2", "rgb565"), ("_o2", "rgba8")):
+            for suffix, fmt in (("_u", "rgb565"), ("_o", "rgba4"), ("_u2", "rgb565"), ("_o2", "rgba4")):
                 png = os.path.join(out_dir, name + suffix + ".png")
                 if os.path.exists(png):
                     tex3ds([png], os.path.join(out_dir, name + suffix + ".t3x"), fmt, z="lz11")
@@ -124,7 +124,7 @@ def convert_levels(project, tc, out, worlds, report):
                         os.remove(png)
             for gid, fp in info.get("tiles", []):  # switchable tile layers, one file each
                 pot_pad(fp)
-                tex3ds([fp], os.path.join(out_dir, "%s_t%d.t3x" % (name, gid)), "rgba8", z="lz11")
+                tex3ds([fp], os.path.join(out_dir, "%s_t%d.t3x" % (name, gid)), "rgba4", z="lz11")
                 if not KEEP_PNG:
                     os.remove(fp)
             if info["dyn"]:
@@ -147,7 +147,7 @@ def convert_levels(project, tc, out, worlds, report):
             name = f[:-5]
             t = time.time()
             info = L.convert_level(project, tc, "%s/%s" % (edir, f), eout, name, report)
-            for suffix, fmt in (("_u", "rgb565"), ("_o", "rgba8"), ("_u2", "rgb565"), ("_o2", "rgba8")):
+            for suffix, fmt in (("_u", "rgb565"), ("_o", "rgba4"), ("_u2", "rgb565"), ("_o2", "rgba4")):
                 png = os.path.join(eout, name + suffix + ".png")
                 if os.path.exists(png):
                     tex3ds([png], os.path.join(eout, name + suffix + ".t3x"), fmt, z="lz11")
@@ -155,7 +155,7 @@ def convert_levels(project, tc, out, worlds, report):
                         os.remove(png)
             for gid, fp in info.get("tiles", []):
                 pot_pad(fp)
-                tex3ds([fp], os.path.join(eout, "%s_t%d.t3x" % (name, gid)), "rgba8", z="lz11")
+                tex3ds([fp], os.path.join(eout, "%s_t%d.t3x" % (name, gid)), "rgba4", z="lz11")
                 if not KEEP_PNG:
                     os.remove(fp)
             if info["dyn"]:
@@ -419,33 +419,35 @@ def convert_menu(project, out):
     log("  menu: %d pieces, %d fonts" % (len(lines), len(HUD.FONTS)))
 
 
-# --- the port's own files: intro credits and the Oops screen -------------------
+# --- the port's own files: intro credits -------------------------------------
 
 def convert_port(out):
-    """romfs/port/: nothing from the game, so release builds keep it in the 3dsx/cia (build.sh LEAN=1)."""
+    """romfs/port/: nothing from the game, so release builds keep it in the 3dsx/cia."""
     port = os.path.join(out, "romfs", "port")
     tmp = os.path.join(out, "tmp_port")
     os.makedirs(port, exist_ok=True)
     os.makedirs(tmp, exist_ok=True)
-    for sheet, items in (("credits", CR.entries()), ("oops", CR.oops_entries(EXPECTED_VERSION))):
-        files, lines = [], []
-        for i, (name, img, anchor) in enumerate(items):
-            fp = os.path.join(tmp, "%s%02d_%s.png" % (sheet, i, name))
-            img.save(fp)
-            files.append(fp)
-            lines.append("%s %d %d %d %s %s 1 1" % (name, i, img.size[0], img.size[1],
-                                                   L._fmt(anchor[0]), L._fmt(anchor[1])))
-        tex3ds(files, os.path.join(port, sheet + ".t3x"), "rgba8", atlas=True, z="lz11")
-        with open(os.path.join(port, sheet + ".txt"), "w", newline="\n") as f:
-            f.write("\n".join(lines) + "\n")
-    CR.sad_trombone(os.path.join(port, "oops.wav"))
+    files, lines = [], []
+    for i, (name, img, anchor) in enumerate(CR.entries()):
+        fp = os.path.join(tmp, "credits%02d_%s.png" % (i, name))
+        img.save(fp)
+        files.append(fp)
+        lines.append("%s %d %d %d %s %s 1 1" % (name, i, img.size[0], img.size[1],
+                                               L._fmt(anchor[0]), L._fmt(anchor[1])))
+    tex3ds(files, os.path.join(port, "credits.t3x"), "rgba8", atlas=True, z="lz11")
+    with open(os.path.join(port, "credits.txt"), "w", newline="\n") as f:
+        f.write("\n".join(lines) + "\n")
+    for stale in ("oops.t3x", "oops.txt", "oops.wav"):
+        fp = os.path.join(port, stale)
+        if os.path.exists(fp):
+            os.remove(fp)
     for old in ("credits.t3x", "credits.txt"):  # where an earlier converter put the credits
         fp = os.path.join(out, "romfs", "gfx", old)
         if os.path.exists(fp):
             os.remove(fp)
     if not KEEP_PNG:
         shutil.rmtree(tmp)
-    log("  port: intro credits, Oops screen")
+    log("  port: intro credits")
 
 
 def _save_atlas(entries, tmp, t3x_path, txt_path, keep_png=False):
@@ -514,7 +516,11 @@ def convert_costumes(project, tc, out):
         snd_rel = "ghost/cannyJumpscare.ogg"
         if isinstance(snd_ext, S.Ext) and "/sounds/" in snd_ext.path:
             snd_rel = snd_ext.path.split("/sounds/", 1)[1]
-        meta_lines.append("%s\t%s\t%s\t%s\t%s\t%s" % (cid, cname, spr_tag, gspr_tag, snd_rel, ukey or "-"))
+        gsnd_ext = S.resolve(project, gr, gr.resource.props.get("sound"))
+        gsnd_rel = "ghost/defaultJumpscare.ogg"
+        if isinstance(gsnd_ext, S.Ext) and "/sounds/" in gsnd_ext.path:
+            gsnd_rel = gsnd_ext.path.split("/sounds/", 1)[1]
+        meta_lines.append("%s\t%s\t%s\t%s\t%s\t%s\t%s" % (cid, cname, spr_tag, gspr_tag, snd_rel, gsnd_rel, ukey or "-"))
 
     _save_atlas(entries, tmp, os.path.join(gfx, "costumes.t3x"), os.path.join(gfx, "costumes_atlas.txt"), KEEP_PNG)
     with open(os.path.join(gfx, "costumes.txt"), "w", encoding="utf-8", newline="\n") as f:
@@ -577,6 +583,8 @@ def convert_extras(project, tc, out):
         ("demon_back", g + "HUD/demon_meter_back.png", 160),
         ("demon_fill", g + "HUD/demon_meter_fill.png", 160),
         ("icon_sound", g + "menu/extras_menu/icon_sound_test.png", 48),
+        ("horse_alert", g + "stage/deco/W5/alert.png", 96),
+        ("horse_face", g + "player/costume_horse.png", 128),
     ):
         im, anc, upp = load_scaled(res, mw, mw, True)
         e_entries.append((nm, im, anc, upp))

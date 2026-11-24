@@ -20,10 +20,14 @@ typedef struct {
     uint32_t frames;
     int channels;
     int rate;
+    size_t bytes;
+    uint32_t last_used;
 } Sfx;
 
 static Sfx sfx[MAX_SFX];
 static int nsfx;
+static size_t total_sfx_bytes;
+static uint32_t use_clock;
 static ndspWaveBuf sfx_wbuf[SFX_CHANNELS];
 static int next_ch;
 static bool ok;
@@ -119,6 +123,8 @@ void audio_exit(void) {
     if (music_open) ov_clear(&mvf);
     ndspExit();
     for (int i = 0; i < nsfx; i++) linearFree(sfx[i].pcm);
+    nsfx = 0;
+    total_sfx_bytes = 0;
     for (int i = 0; i < MUSIC_BUFS; i++) linearFree(mdata[i]);
     ok = false;
 }
@@ -147,26 +153,69 @@ static Sfx *find(const char *rel) {
     return s;
 }
 
+static bool sfx_is_playing_locked(const Sfx *s) {
+    for (int ch = 0; ch < SFX_CHANNELS; ch++) {
+        if (ndspChnIsPlaying(1 + ch) && sfx_wbuf[ch].data_pcm16 == s->pcm) return true;
+    }
+    return false;
+}
+
+static void evict_one_locked(void) {
+    int best = -1;
+    uint32_t oldest = UINT32_MAX;
+    for (int i = 0; i < nsfx; i++) {
+        if (!sfx_is_playing_locked(&sfx[i]) && sfx[i].last_used < oldest) {
+            oldest = sfx[i].last_used;
+            best = i;
+        }
+    }
+    if (best < 0) return;
+    total_sfx_bytes -= sfx[best].bytes;
+    linearFree(sfx[best].pcm);
+    if (best < nsfx - 1) sfx[best] = sfx[nsfx - 1];
+    nsfx--;
+}
+
+void audio_evict_unused(size_t target_free) {
+    if (!ok) return;
+    LightLock_Lock(&alock);
+    while (nsfx > 0 && (linearSpaceFree() < target_free || total_sfx_bytes > 10 * 1024 * 1024)) {
+        int before = nsfx;
+        evict_one_locked();
+        if (nsfx == before) break;
+    }
+    LightLock_Unlock(&alock);
+}
+
 static Sfx *add_sound(const char *rel, int16_t *pcm, size_t bytes, int ch, int rate) {
     DSP_FlushDataCache(pcm, bytes);
     LightLock_Lock(&alock);
     Sfx *s = find_locked(rel); // the other thread may have finished it meanwhile
-    if (s || nsfx >= MAX_SFX) {
+    if (s) {
         linearFree(pcm);
+        s->last_used = ++use_clock;
     } else {
-        s = &sfx[nsfx];
-        snprintf(s->name, sizeof(s->name), "%s", rel);
-        s->pcm = pcm;
-        s->channels = ch;
-        s->rate = rate;
-        s->frames = bytes / (ch * sizeof(int16_t));
-        nsfx++;
+        if (nsfx >= MAX_SFX) evict_one_locked();
+        if (nsfx >= MAX_SFX) {
+            linearFree(pcm);
+        } else {
+            s = &sfx[nsfx];
+            snprintf(s->name, sizeof(s->name), "%s", rel);
+            s->pcm = pcm;
+            s->channels = ch;
+            s->rate = rate;
+            s->frames = bytes / (ch * sizeof(int16_t));
+            s->bytes = bytes;
+            s->last_used = ++use_clock;
+            total_sfx_bytes += bytes;
+            nsfx++;
+        }
     }
     LightLock_Unlock(&alock);
     return s;
 }
 
-// a plain 16-bit PCM .wav (the port's own sounds, like the Oops screen's)
+// a plain 16-bit PCM .wav
 static Sfx *load_wav(const char *rel, const char *path) {
     FILE *f = fopen(path, "rb");
     if (!f) return NULL;
@@ -201,7 +250,10 @@ static Sfx *load_wav(const char *rel, const char *path) {
 
 // decodes outside the lock (the slow part), then adds the sound to the table
 static Sfx *find_or_load(const char *rel) {
-    Sfx *have = find(rel);
+    LightLock_Lock(&alock);
+    Sfx *have = find_locked(rel);
+    if (have) have->last_used = ++use_clock;
+    LightLock_Unlock(&alock);
     if (have) return have;
     char path[160];
     // a full path ("romfs:/port/...") is the port's own sound; anything else is one of the game's
@@ -225,7 +277,9 @@ static Sfx *find_or_load(const char *rel) {
     ogg_int64_t total = ov_pcm_total(&vf, -1);
     int ch = vi->channels > 1 ? 2 : 1;
     size_t need = (size_t)total * ch * sizeof(int16_t) + 8192;
-    if (linearSpaceFree() < need + 2 * 1024 * 1024) {
+    if (linearSpaceFree() < need + 2 * 1024 * 1024 || total_sfx_bytes + need > 10 * 1024 * 1024)
+        audio_evict_unused(need + 2 * 1024 * 1024);
+    if (linearSpaceFree() < need + 1024 * 1024) {
         ov_clear(&vf);
         PROF_END();
         return NULL;

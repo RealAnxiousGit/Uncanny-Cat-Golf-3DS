@@ -13,7 +13,7 @@ static const char *ghost_spr(void) {
 
 static void play_jumpscare_sfx(void) {
     const CostumeDef *c = villa_cur_costume();
-    sfx_play((c && c->sfx[0]) ? c->sfx : "ghost/defaultJumpscare.ogg", 1, 1);
+    sfx_play((c && c->ghost_sfx[0]) ? c->ghost_sfx : "ghost/defaultJumpscare.ogg", 1, 1);
 }
 
 static void draw_unlock_toast(void) {
@@ -94,10 +94,10 @@ static void draw_main_menu_top(void) {
 static void draw_main_menu(void) {
     draw_menu_bg(0);
     ui_z = 0.5f;
-    draw_hud("logo_small", 160, 24, 0.85f, WHITE);
+    draw_hud("logo_small", 160, 22, 0.85f, WHITE);
     for (int i = 0; i < 4; i++) {
         bool locked = (i == 1 && !g_save.unlocks[UL_MODE_ENDLESS]);
-        button(40, 54 + i * 42, 240, 36, locked ? "? ? ? (Endless)" : MAIN_BTNS[i], i == main_cursor);
+        button(30, 48 + i * 46, 260, 40, locked ? "? ? ? (Endless)" : MAIN_BTNS[i], i == main_cursor);
     }
 }
 
@@ -140,18 +140,20 @@ static void draw_pthru_select(void) {
     ui_z = 0.5f;
     cur_font = font_ui;
     ol_color = BLUE;
-    text_ol(160, 6, 0.55f, WHITE, C2D_AlignCenter, "Playthroughs");
+    text_ol(160, 6, 0.54f, WHITE, C2D_AlignCenter, "Playthroughs");
     ol_color = BLACK;
     for (int i = 0; i < MAX_PTHRUS; i++) {
+        int col = i % 2, row = i / 2;
+        float x = 12 + col * 150, y = 34 + row * 54;
         PthruSave *p = &g_save.pthrus[i];
         char lbl[48];
-        if (p->used) snprintf(lbl, sizeof(lbl), "%s (%d P)", p->name, p->total_prisms);
-        else snprintf(lbl, sizeof(lbl), "--- Empty ---");
-        button(16, 34 + i * 28, 288, 25, lbl, i == pthru_cursor);
+        if (p->used) snprintf(lbl, sizeof(lbl), "%s\n%d Prisms", p->name, p->total_prisms);
+        else snprintf(lbl, sizeof(lbl), "Slot %d\n--- Empty ---", i + 1);
+        button(x, y, 146, 48, lbl, i == pthru_cursor);
     }
-    button(12, 206, 92, 28, "Play (A)", false);
-    button(114, 206, 92, 28, "New (X)", false);
-    button(216, 206, 92, 28, "Back (B)", false);
+    button(12, 200, 92, 34, "Play", false);
+    button(114, 200, 92, 34, "New Run", false);
+    button(216, 200, 92, 34, "Back", false);
 }
 
 static void draw_pthru_make_top(void) {
@@ -179,22 +181,30 @@ static void draw_pthru_make(void) {
     ui_z = 0.5f;
     cur_font = font_ui;
     ol_color = BLUE;
-    text_ol(160, 4, 0.52f, WHITE, C2D_AlignCenter, "New Playthrough");
+    text_ol(82, 8, 0.48f, WHITE, C2D_AlignCenter, "New Run");
     ol_color = BLACK;
-    for (int i = 0; i < 11; i++) {
-        int col = i % 2, row = i / 2;
-        bool open = g_save.unlocks[MOD_LIST[i].ul];
-        bool on = (make_mods & MOD_LIST[i].bit) != 0;
-        char lbl[32];
-        snprintf(lbl, sizeof(lbl), "%s%s", open ? MOD_LIST[i].name : "???", on ? " [ON]" : "");
-        button(10 + col * 152, 30 + row * 28, 148, 25, lbl, make_cursor == i);
+    button(160, 4, 72, 28, "Mods 1/2", make_page == 0);
+    button(236, 4, 72, 28, "Mods 2/2", make_page == 1);
+    int start = make_page * 6;
+    for (int k = 0; k < 6; k++) {
+        int i = start + k;
+        int col = k % 2, row = k / 2;
+        float x = 12 + col * 150, y = 40 + row * 48;
+        if (i < 11) {
+            bool open = g_save.unlocks[MOD_LIST[i].ul];
+            bool on = (make_mods & MOD_LIST[i].bit) != 0;
+            char lbl[32];
+            snprintf(lbl, sizeof(lbl), "%s%s", open ? MOD_LIST[i].name : "???", on ? "\n[ON]" : "");
+            button(x, y, 146, 42, lbl, make_cursor == i || on);
+        } else if (i == 11) {
+            bool ph_open = g_save.unlocks[UL_PEAK_HUNTER];
+            char ph[32];
+            snprintf(ph, sizeof(ph), "%s%s", ph_open ? "Peak Hunter" : "???", make_peak ? "\n[ON]" : "");
+            button(x, y, 146, 42, ph, make_cursor == 11 || make_peak);
+        }
     }
-    bool ph_open = g_save.unlocks[UL_PEAK_HUNTER];
-    char ph[32];
-    snprintf(ph, sizeof(ph), "%s%s", ph_open ? "Peak Hunter" : "???", make_peak ? " [ON]" : "");
-    button(162, 30 + 5 * 28, 148, 25, ph, make_cursor == 11);
-    button(16, 206, 138, 28, "Create & Play", make_cursor == 12);
-    button(166, 206, 138, 28, "Back (B)", false);
+    button(12, 198, 170, 36, "Create & Play", make_cursor == 12);
+    button(192, 198, 116, 36, "Back", false);
 }
 
 // ---------------------------------------------------------------- Endless HUD & Game Over
@@ -324,11 +334,16 @@ static void draw_villa_top(void) {
 static void draw_villa_bot(void) {
     draw_villa_bg(BOT_W);
     ui_z = 0.5f;
+    cur_font = font_ui;
+    ol_color = BLUE;
+    text_ol(160, 6, 0.54f, WHITE, C2D_AlignCenter, "Summer Villa");
+    ol_color = BLACK;
     for (int i = 0; i < 6; i++) {
+        int col = i % 2, row = i / 2;
         bool locked = (i == 0 && !g_save.unlocks[UL_EX_COSTUMES]) ||
                       (i == 1 && !g_save.unlocks[UL_EX_SOUNDTEST]) ||
                       (i == 2 && !g_save.unlocks[UL_EX_PHONE]);
-        button(40, 18 + i * 36, 240, 31, locked ? "? ? ?" : VILLA_BTNS[i], i == villa_cursor);
+        button(12 + col * 150, 36 + row * 64, 146, 56, locked ? "? ? ?" : VILLA_BTNS[i], i == villa_cursor);
     }
 }
 
@@ -356,7 +371,7 @@ static void draw_costumes_bot(void) {
     ui_z = 0.5f;
     cur_font = font_ui;
     ol_color = BLUE;
-    text_ol(160, 6, 0.52f, WHITE, C2D_AlignCenter, "Costume House");
+    text_ol(140, 6, 0.52f, WHITE, C2D_AlignCenter, "Costume House");
     ol_color = BLACK;
     for (int r = 0; r < 5; r++) {
         int i = cost_scroll + r;
@@ -364,10 +379,16 @@ static void draw_costumes_bot(void) {
         bool open = villa_costume_unlocked(i);
         bool eq = !strcmp(g_costumes[i].id, g_save.current_costume);
         char lbl[48];
-        snprintf(lbl, sizeof(lbl), "%s%s", open ? tr(g_costumes[i].name_key) : "???", eq ? " [EQUIPPED]" : "");
-        button(20, 34 + r * 33, 280, 29, lbl, i == cost_cursor);
+        snprintf(lbl, sizeof(lbl), "%s%s", open ? tr(g_costumes[i].name_key) : "???", eq ? " [ON]" : "");
+        button(12, 34 + r * 33, 248, 29, lbl, i == cost_cursor);
     }
-    button(20, 204, 280, 28, "Back (B)", false);
+    button_box(266, 34, 42, 76, false);
+    button_box(266, 118, 42, 76, false);
+    ui_z = 0.53f;
+    arrow(287, 72, 9, -1);
+    arrow(287, 156, 9, 1);
+    ui_z = 0.5f;
+    button(12, 200, 296, 34, "Back", false);
 }
 
 static void draw_soundtest_top(void) {
@@ -399,11 +420,17 @@ static void draw_soundtest_bot(void) {
         bool open = villa_song_unlocked(i);
         char lbl[56];
         snprintf(lbl, sizeof(lbl), "%d: %s", i, open ? g_songs[i].name : "???");
-        button(16, 10 + r * 34, 288, 30, lbl, i == st_cursor);
+        button(12, 10 + r * 34, 248, 30, lbl, i == st_cursor);
     }
-    button(16, 190, 90, 36, st_paused ? "Play" : "Pause", false);
-    button(114, 190, 104, 36, st_pause_mix ? "Mix 0.75x" : "Mix 1.0x", false);
-    button(226, 190, 78, 36, "Back (B)", false);
+    button_box(266, 10, 42, 80, false);
+    button_box(266, 96, 42, 80, false);
+    ui_z = 0.53f;
+    arrow(287, 50, 9, -1);
+    arrow(287, 136, 9, 1);
+    ui_z = 0.5f;
+    button(12, 188, 92, 40, st_paused ? "Play" : "Pause", false);
+    button(110, 188, 112, 40, st_pause_mix ? "Mix 0.75x" : "Mix 1.0x", false);
+    button(228, 188, 80, 40, "Back", false);
 }
 
 static void draw_phone_top(void) {

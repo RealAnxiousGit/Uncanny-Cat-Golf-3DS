@@ -66,6 +66,7 @@ bool level_load(LevelDef *lv, const char *path) {
             if (strstr(rest, "golden_tee")) lv->flags |= LF_GOLDEN_TEE;
             if (strstr(rest, "santa_scroll")) lv->flags |= LF_SANTA_SCROLL;
             if (strstr(rest, "metronome_level")) lv->flags |= LF_METRONOME;
+            if (strstr(rest, "switch_bg")) lv->flags |= LF_SWITCH_BG;
         } else if (!strcmp(key, "image")) {
             char which[8] = {0};
             sscanf(rest, "%d %7s", &lv->image_size, which);
@@ -99,12 +100,15 @@ bool level_load(LevelDef *lv, const char *path) {
             lv->nshapes++;
         } else if (!strcmp(key, "track") && lv->ntracks < MAX_TRACKS) {
             char kind[16] = {0};
-            int loop = 0, disc = 0, n = 0, used = 0;
+            int target = 0, loop = 0, disc = 0, n = 0, used = 0;
             float len = 0;
-            if (sscanf(rest, "%15s %f %d %d %d%n", kind, &len, &loop, &disc, &n, &used) < 5 || n <= 0) continue;
+            if (sscanf(rest, "%15s %d %f %d %d %d%n", kind, &target, &len, &loop, &disc, &n, &used) < 6 || n <= 0)
+                continue;
             Track2 *t = &lv->tracks[lv->ntracks];
-            t->kind = !strcmp(kind, "wind") ? TRACK_WIND : !strcmp(kind, "goal") ? TRACK_GOAL : 0;
+            t->kind = !strcmp(kind, "wind") ? TRACK_WIND : !strcmp(kind, "goal") ? TRACK_GOAL
+                    : !strcmp(kind, "jumppad") ? TRACK_JUMPPAD : !strcmp(kind, "portal") ? TRACK_PORTAL : 0;
             if (!t->kind) continue;
+            t->target = target;
             t->n = n;
             t->loop = loop != 0;
             t->discrete = disc != 0;
@@ -185,12 +189,51 @@ bool level_load(LevelDef *lv, const char *path) {
         level_free(lv);
         return false;
     }
+    if (lv->nshapes > 0) {
+        int ncells = PHYS_GRID_N * PHYS_GRID_N;
+        lv->grid_off = calloc(ncells + 1, sizeof(int));
+        lv->grid_mark = calloc(lv->nshapes, sizeof(uint32_t));
+        float inv = PHYS_GRID_N / (2.0f * lv->bounds);
+        for (int i = 0; i < lv->nshapes; i++) {
+            const Shape *s = &lv->shapes[i];
+            int cx0 = (int)((s->x0 + lv->bounds) * inv), cy0 = (int)((s->y0 + lv->bounds) * inv);
+            int cx1 = (int)((s->x1 + lv->bounds) * inv), cy1 = (int)((s->y1 + lv->bounds) * inv);
+            if (cx0 < 0) cx0 = 0; if (cx0 >= PHYS_GRID_N) cx0 = PHYS_GRID_N - 1;
+            if (cy0 < 0) cy0 = 0; if (cy0 >= PHYS_GRID_N) cy0 = PHYS_GRID_N - 1;
+            if (cx1 < 0) cx1 = 0; if (cx1 >= PHYS_GRID_N) cx1 = PHYS_GRID_N - 1;
+            if (cy1 < 0) cy1 = 0; if (cy1 >= PHYS_GRID_N) cy1 = PHYS_GRID_N - 1;
+            for (int cy = cy0; cy <= cy1; cy++)
+                for (int cx = cx0; cx <= cx1; cx++) lv->grid_off[cy * PHYS_GRID_N + cx + 1]++;
+        }
+        for (int c = 1; c <= ncells; c++) lv->grid_off[c] += lv->grid_off[c - 1];
+        int tot = lv->grid_off[ncells];
+        lv->grid_idx = malloc((tot > 0 ? tot : 1) * sizeof(int));
+        int *cur = calloc(ncells, sizeof(int));
+        for (int i = 0; i < lv->nshapes; i++) {
+            const Shape *s = &lv->shapes[i];
+            int cx0 = (int)((s->x0 + lv->bounds) * inv), cy0 = (int)((s->y0 + lv->bounds) * inv);
+            int cx1 = (int)((s->x1 + lv->bounds) * inv), cy1 = (int)((s->y1 + lv->bounds) * inv);
+            if (cx0 < 0) cx0 = 0; if (cx0 >= PHYS_GRID_N) cx0 = PHYS_GRID_N - 1;
+            if (cy0 < 0) cy0 = 0; if (cy0 >= PHYS_GRID_N) cy0 = PHYS_GRID_N - 1;
+            if (cx1 < 0) cx1 = 0; if (cx1 >= PHYS_GRID_N) cx1 = PHYS_GRID_N - 1;
+            if (cy1 < 0) cy1 = 0; if (cy1 >= PHYS_GRID_N) cy1 = PHYS_GRID_N - 1;
+            for (int cy = cy0; cy <= cy1; cy++)
+                for (int cx = cx0; cx <= cx1; cx++) {
+                    int cell = cy * PHYS_GRID_N + cx;
+                    lv->grid_idx[lv->grid_off[cell] + cur[cell]++] = i;
+                }
+        }
+        free(cur);
+    }
     return true;
 }
 
 void level_free(LevelDef *lv) {
     for (int i = 0; i < lv->nshapes; i++) free(lv->shapes[i].pts);
     free(lv->shapes);
+    free(lv->grid_off);
+    free(lv->grid_idx);
+    free(lv->grid_mark);
     for (int i = 0; i < lv->nzones; i++) free(lv->zones[i].pts);
     free(lv->zones);
     free(lv->objs);

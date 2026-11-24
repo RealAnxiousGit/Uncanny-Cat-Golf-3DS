@@ -11,6 +11,7 @@ typedef struct {
     char spr_tag[32];
     char ghost_tag[32];
     char sfx[64];
+    char ghost_sfx[64];
     char unlock_key[32];
 } CostumeDef;
 

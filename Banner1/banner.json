@@ -1,16 +1,24 @@
 {
-  "_idea": "Swing: Canny mid-launch with an aim line toward the hole, logo on top",
+  "_idea": "Swing: vibrant popping golf arc with Canny, Goal, Uncanny peeking, logo glow & full golf jingle",
   "background": {"image": "graphics/menu/menu_bg.png", "tile": true, "scale": 0.5},
+  "vignette": true,
   "layers": [
-    {"image": "graphics/HUD/logo_small/logo_small_en.png", "x": 128, "y": 20, "width": 220},
-    {"line": [62, 92, 196, 62], "color": [255, 255, 255, 230], "width": 3},
-    {"image": "graphics/gimmicks/goal_face.png", "region": [0, 0, 64, 64], "x": 206, "y": 86, "width": 46},
-    {"image": "graphics/player/costume_canny.png", "x": 58, "y": 90, "width": 66, "rotate": -12}
+    {"glow": {"x": 128, "y": 24, "rx": 124, "ry": 28, "color": [255, 225, 110, 170]}},
+    {"image": "graphics/HUD/logo_small/logo_small_en.png", "x": 128, "y": 22, "width": 228, "shadow": [2, 2, 0.65]},
+    {"line": [56, 92, 184, 70], "color": [255, 250, 130, 245], "glow_color": [255, 180, 40, 130], "width": 3, "dashed": true},
+    {"image": "graphics/gimmicks/goal_face.png", "region": [0, 0, 64, 64], "x": 188, "y": 78, "width": 44, "shadow": [2, 3, 0.55]},
+    {"image": "graphics/player/costume_canny.png", "x": 50, "y": 92, "width": 62, "rotate": -14, "outline": [255, 255, 255, 245], "outline_width": 2, "shadow": [3, 3, 0.6]},
+    {"image": "graphics/player/costume_uncanny.png", "x": 236, "y": 92, "width": 50, "rotate": 12, "outline": [255, 70, 70, 220], "outline_width": 2, "shadow": [2, 3, 0.65]}
   ],
   "sounds": [
-    {"file": "sounds/player/phwing.ogg", "at": 0.0, "to": 0.7, "gain": 0.9},
-    {"file": "sounds/player/wallBump.ogg", "at": 0.55, "gain": 0.8},
-    {"file": "sounds/game/levelWin.ogg", "at": 0.9, "to": 1.95, "gain": 0.55}
+    {"file": "sounds/player/grab.ogg", "at": 0.0, "gain": 0.85},
+    {"file": "sounds/player/hit.ogg", "at": 0.18, "gain": 0.85},
+    {"file": "sounds/player/phwing.ogg", "at": 0.20, "to": 0.80, "gain": 0.75},
+    {"file": "sounds/player/wallBump.ogg", "at": 0.62, "gain": 0.80},
+    {"file": "sounds/collectibles/coin.ogg", "at": 0.82, "gain": 0.75},
+    {"file": "sounds/collectibles/coin.ogg", "at": 0.98, "gain": 0.75},
+    {"file": "sounds/game/levelWin.ogg", "at": 1.15, "to": 2.45, "gain": 0.62},
+    {"file": "sounds/game/rankPeak.ogg", "at": 2.05, "to": 2.90, "gain": 0.70}
   ],
   "length": 2.9
 }

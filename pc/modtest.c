@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "../source/game.h"
 #include "../source/bort.h"
@@ -249,6 +250,86 @@ int main(int argc, char **argv) {
             g.pos.x = -260.0f;
             game_tick(&g, &(GameInput){0});
             CHECK(g.lose && g.death_type == DEATH_OB, "P-15 triggers OB when pos.x < -256");
+            level_free(&lv);
+        }
+
+        // 16. 3-11 Four Leaf Marathon: symmetric corner bounce + 600-tick spatial grid perf
+        snprintf(p, sizeof(p), "%s/levels/w3/3_11.txt", romfs);
+        if (level_load(&lv, p)) {
+            set = (GameSettings){1.0f, false, true, 0, false, 0};
+            game_start(&g, &lv, MODE_NORMAL, &set);
+            wait_active(&g);
+            g.pstate = PS_MOVING;
+            g.pos = v2(-29.5f, -29.5f);
+            g.vel = v2(450.0f, 450.0f);
+            bool bounced = false;
+            for (int i = 0; i < 20; i++) {
+                game_tick(&g, &(GameInput){0});
+                if (g.vel.x < -50.0f && g.vel.y < -50.0f) { bounced = true; break; }
+            }
+            CHECK(bounced && fabsf(g.vel.x - g.vel.y) < 35.0f,
+                  "3-11 symmetric beveled corner rebounds diagonally");
+            clock_t t0 = clock();
+            for (int i = 0; i < 600; i++) game_tick(&g, &(GameInput){0});
+            double elapsed = (double)(clock() - t0) / CLOCKS_PER_SEC;
+            CHECK(elapsed < 0.5, "3-11 600 ticks run in < 0.5s with spatial grid");
+            level_free(&lv);
+        }
+
+        // 17. 2-16 & 5-15 moving JumpPads and Portals
+        snprintf(p, sizeof(p), "%s/levels/w2/2_16.txt", romfs);
+        if (level_load(&lv, p)) {
+            CHECK(lv.ntracks >= 5, "2-16 exports >= 5 animation tracks");
+            set = (GameSettings){1.0f, false, true, 0, false, 0};
+            game_start(&g, &lv, MODE_NORMAL, &set);
+            vec2 init[MAX_PADS];
+            int np = g.npads < MAX_PADS ? g.npads : MAX_PADS;
+            for (int i = 0; i < np; i++) init[i] = g.pads[i].pos;
+            for (int i = 0; i < 45; i++) game_tick(&g, &(GameInput){0});
+            int moved = 0;
+            for (int i = 0; i < np; i++)
+                if (v2len(v2sub(g.pads[i].pos, init[i])) > 1.0f) moved++;
+            CHECK(moved >= 5, "2-16 animates at least 5 jump pads");
+            level_free(&lv);
+        }
+        snprintf(p, sizeof(p), "%s/levels/w5/5_15.txt", romfs);
+        if (level_load(&lv, p)) {
+            CHECK(lv.ntracks >= 7, "5-15 exports >= 7 animation tracks");
+            set = (GameSettings){1.0f, false, true, 0, false, 0};
+            game_start(&g, &lv, MODE_NORMAL, &set);
+            vec2 init_p[MAX_PADS], init_pt[MAX_PORTALS];
+            int np = g.npads < MAX_PADS ? g.npads : MAX_PADS;
+            int npt = g.nportals < MAX_PORTALS ? g.nportals : MAX_PORTALS;
+            for (int i = 0; i < np; i++) init_p[i] = g.pads[i].pos;
+            for (int i = 0; i < npt; i++) init_pt[i] = g.portals[i].pos;
+            for (int i = 0; i < 45; i++) game_tick(&g, &(GameInput){0});
+            int pm = 0, ptm = 0;
+            for (int i = 0; i < np; i++) if (v2len(v2sub(g.pads[i].pos, init_p[i])) > 1.0f) pm++;
+            for (int i = 0; i < npt; i++) if (v2len(v2sub(g.portals[i].pos, init_pt[i])) > 1.0f) ptm++;
+            CHECK(pm >= 1 && ptm >= 1, "5-15 animates jump pads and portals");
+            level_free(&lv);
+        }
+
+        // 18. 5-3 Horse Warning PS_WINFAKE -> PROG_NORMAL
+        snprintf(p, sizeof(p), "%s/levels/w5/5_03.txt", romfs);
+        if (level_load(&lv, p)) {
+            set = (GameSettings){1.0f, false, true, 0, false, 0};
+            game_start(&g, &lv, MODE_NORMAL, &set);
+            wait_active(&g);
+            bool found_zone = false;
+            for (int i = 0; i < lv.nzones; i++) {
+                if (lv.zones[i].layers == ZONE_BOSSAPPEAR) {
+                    g.pos = v2((lv.zones[i].x0 + lv.zones[i].x1) * 0.5f,
+                               (lv.zones[i].y0 + lv.zones[i].y1) * 0.5f);
+                    found_zone = true;
+                    break;
+                }
+            }
+            CHECK(found_zone, "5-03 has ZONE_BOSSAPPEAR");
+            game_tick(&g, &(GameInput){0});
+            CHECK(g.pstate == PS_WINFAKE, "5-03 enters PS_WINFAKE on boss appear zone");
+            for (int i = 0; i < 425; i++) game_tick(&g, &(GameInput){0});
+            CHECK(g.progress == PROG_NORMAL, "5-03 completes PS_WINFAKE with PROG_NORMAL");
             level_free(&lv);
         }
     }

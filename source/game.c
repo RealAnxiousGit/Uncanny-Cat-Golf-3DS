@@ -1165,6 +1165,7 @@ static void state_update(Game *g, const GameInput *in) {
         if (g->jump_timer > JUMP_TIME) {
             g->sprite_scale = 0.064f;
             g->moving_type = 1;
+            g->jump_death_buffer = 5;
             transition(g, (g->set.mods & MOD_TELEKINESIS) ? PS_TELEKINETIC : PS_MOVING);
             return;
         }
@@ -1191,6 +1192,7 @@ static void state_update(Game *g, const GameInput *in) {
 }
 
 static void player_tick(Game *g, const GameInput *in) {
+    if (g->jump_death_buffer > 0) g->jump_death_buffer--;
     if (g->portal_sick) {
         if (g->portal_sick_timer <= 0) g->portal_sick = false;
         else g->portal_sick_timer--;
@@ -1243,7 +1245,7 @@ static void player_tick(Game *g, const GameInput *in) {
                 g->events |= EV_BUMP;
             } else {
                 bool in_wall = phys_point_solid(&g->lv, g->pos, 1u);
-                if (in_wall) g->wall_death_count++;
+                if (in_wall && g->jump_death_buffer <= 0) g->wall_death_count++;
                 g->events |= EV_BUMP;
                 g->last_bump_shape = c.shape;
                 g->bump_pitch += 0.05f;
@@ -1296,6 +1298,20 @@ static void tracks_tick(Game *g) {
                 if (f > 0) p = v2(lerpf(tr->x[i], tr->x[i + 1], f), lerpf(tr->y[i], tr->y[i + 1], f));
             }
             g->goal_pos = p;
+        } else if (tr->kind == TRACK_JUMPPAD && tr->target >= 0 && tr->target < g->npads) {
+            vec2 p = v2(tr->x[i], tr->y[i]);
+            if (i + 1 < tr->n && !tr->discrete && tr->t[i + 1] > tr->t[i]) {
+                float f = (t - tr->t[i]) / (tr->t[i + 1] - tr->t[i]);
+                if (f > 0) p = v2(lerpf(tr->x[i], tr->x[i + 1], f), lerpf(tr->y[i], tr->y[i + 1], f));
+            }
+            g->pads[tr->target].pos = p;
+        } else if (tr->kind == TRACK_PORTAL && tr->target >= 0 && tr->target < g->nportals) {
+            vec2 p = v2(tr->x[i], tr->y[i]);
+            if (i + 1 < tr->n && !tr->discrete && tr->t[i + 1] > tr->t[i]) {
+                float f = (t - tr->t[i]) / (tr->t[i + 1] - tr->t[i]);
+                if (f > 0) p = v2(lerpf(tr->x[i], tr->x[i + 1], f), lerpf(tr->y[i], tr->y[i + 1], f));
+            }
+            g->portals[tr->target].pos = p;
         }
     }
     g->anim_t += TICK;
@@ -1602,6 +1618,20 @@ static void extras_tick(Game *g, const GameInput *in) {
                     }
                 }
             }
+        }
+        for (int sl = 0; sl < 4; sl++) {
+            bool wc = false, wg = false;
+            for (int i = 0; i < 24; i++) {
+                if (g->coaster_objs[i].active && g->coaster_objs[i].slot == sl &&
+                    g->coaster_objs[i].pos.x > g->coaster_screen_edge) {
+                    if (g->coaster_objs[i].is_ghost) wg = true;
+                    else wc = true;
+                }
+            }
+            if (wc && !g->coaster_warn_coin[sl]) g->coaster_warn_sfx |= (1u << sl);
+            if (wg && !g->coaster_warn_ghost[sl]) g->coaster_warn_sfx |= (1u << (4 + sl));
+            g->coaster_warn_coin[sl] = wc;
+            g->coaster_warn_ghost[sl] = wg;
         }
     }
 }
@@ -1916,6 +1946,7 @@ void game_tick(Game *g, const GameInput *in) {
     cur_in = in;
     g->events = 0;
     g->metro_trig = 0;
+    g->coaster_warn_sfx = 0;
     g->thought = TH_NONE;
     g->progress = PROG_NONE;
 

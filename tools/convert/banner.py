@@ -24,7 +24,7 @@ import sys
 import wave
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 W, H = 256, 128
 RATE = 32000  # bannertool turns it into the banner's BCWAV
@@ -54,10 +54,42 @@ def make_png(assets, recipe, out):
             canvas.alpha_composite(tile.resize((W, H), Image.LANCZOS))
     else:
         canvas = Image.new("RGBA", (W, H), tuple(bg) + ((255,) if len(bg) == 3 else ()))
+    if recipe.get("vignette"):
+        vy, vx = np.mgrid[0:H, 0:W].astype(np.float32)
+        d = np.hypot((vx - W * 0.5) / (W * 0.55), (vy - H * 0.52) / (H * 0.65))
+        a = np.clip((d - 0.35) * 0.85, 0.0, 0.62)
+        vig = np.zeros((H, W, 4), dtype=np.uint8)
+        vig[..., 0], vig[..., 1], vig[..., 2] = 12, 8, 28
+        vig[..., 3] = (a * 255).astype(np.uint8)
+        canvas.alpha_composite(Image.fromarray(vig, "RGBA"), (0, 0))
     for L in recipe.get("layers", []):
+        if "glow" in L:
+            g = L["glow"]
+            gx, gy, rx, ry = float(g["x"]), float(g["y"]), float(g["rx"]), float(g["ry"])
+            col = g.get("color", [255, 220, 90, 180])
+            yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+            fall = np.clip(1.0 - np.hypot((xx - gx) / rx, (yy - gy) / ry), 0.0, 1.0) ** 1.8
+            gl = np.zeros((H, W, 4), dtype=np.uint8)
+            gl[..., :3] = col[:3]
+            gl[..., 3] = (fall * col[3]).astype(np.uint8)
+            canvas.alpha_composite(Image.fromarray(gl, "RGBA"), (0, 0))
+            continue
         if "line" in L:
             d = ImageDraw.Draw(canvas, "RGBA")
-            d.line(L["line"], fill=tuple(L.get("color", [255, 255, 255, 255])), width=int(L.get("width", 2)))
+            x0, y0, x1, y1 = L["line"]
+            col = tuple(L.get("color", [255, 255, 255, 255]))
+            w = int(L.get("width", 2))
+            if L.get("dashed"):
+                segs = max(4, int(np.hypot(x1 - x0, y1 - y0) / 10))
+                for s in range(0, segs, 2):
+                    t0, t1 = s / segs, min(1.0, (s + 0.6) / segs)
+                    p0 = (x0 + (x1 - x0) * t0, y0 + (y1 - y0) * t0)
+                    p1 = (x0 + (x1 - x0) * t1, y0 + (y1 - y0) * t1)
+                    if L.get("glow_color"):
+                        d.line([p0[0], p0[1], p1[0], p1[1]], fill=tuple(L["glow_color"]), width=w + 4)
+                    d.line([p0[0], p0[1], p1[0], p1[1]], fill=col, width=w)
+            else:
+                d.line(L["line"], fill=col, width=w)
             continue
         im = _img(assets, L["image"], L.get("region"))
         if L.get("flip"):
@@ -67,11 +99,33 @@ def make_png(assets, recipe, out):
         im = im.resize((max(1, round(w)), max(1, round(h))), Image.LANCZOS)
         if L.get("rotate"):
             im = im.rotate(-float(L["rotate"]), resample=Image.BICUBIC, expand=True)
+        if L.get("outline"):
+            oc = tuple(L["outline"])
+            ow = int(L.get("outline_width", 2))
+            pad = ow + 2
+            big = Image.new("RGBA", (im.width + 2 * pad, im.height + 2 * pad), (0, 0, 0, 0))
+            big.paste(im, (pad, pad))
+            a = big.split()[3].filter(ImageFilter.MaxFilter(2 * ow + 1))
+            rim = Image.new("RGBA", big.size, oc)
+            rim.putalpha(a)
+            rim.alpha_composite(big, (0, 0))
+            im = rim
         if float(L.get("alpha", 1.0)) < 1.0:
             a = np.asarray(im).copy()
             a[..., 3] = (a[..., 3] * float(L["alpha"])).astype(np.uint8)
             im = Image.fromarray(a)
-        canvas.alpha_composite(im, (round(L["x"] - im.width / 2), round(L["y"] - im.height / 2)))
+        px = round(L["x"] - im.width / 2)
+        py = round(L["y"] - im.height / 2)
+        if L.get("shadow"):
+            sh = L["shadow"]
+            dx, dy = int(sh[0]), int(sh[1])
+            sa = float(sh[2]) if len(sh) > 2 else 0.55
+            sil = Image.new("RGBA", im.size, (0, 0, 0, 255))
+            a = (np.asarray(im)[..., 3] * sa).astype(np.uint8)
+            sil.putalpha(Image.fromarray(a))
+            sil = sil.filter(ImageFilter.GaussianBlur(2.0))
+            canvas.alpha_composite(sil, (px + dx, py + dy))
+        canvas.alpha_composite(im, (px, py))
     canvas.save(out)
 
 

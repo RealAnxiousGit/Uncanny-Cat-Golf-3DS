@@ -4,7 +4,18 @@ A Nintendo 3DS port of [Uncanny Cat Golf](https://slappyhappy2000.itch.io/uncann
 
 **This repository contains no part of the game.** No art, music, sounds, levels or text. Everything the 3DS build shows or plays is converted at build time from the game's own source download on itch.io, which you get yourself.
 
-Status: **v1.0.0 complete** — full main game playable on New 3DS and Old 3DS (113 levels across Worlds 0–6, Playthroughs & 15 Modifiers, Endless Shuffle, Summer Villa, Bort Bash, and self-contained `.3dsx` + `.cia`).
+Status: **v1.0.1** — full main game playable on New 3DS and Old 3DS (113 levels across Worlds 0–6, Playthroughs & 15 Modifiers, Endless Shuffle, Summer Villa, Bort Bash, and self-contained `.3dsx` + `.cia`).
+
+## What's new in v1.0.1
+
+- **Jumpscare Audio Fix**: Fixed costume-to-ghost jumpscare SFX mapping (`costumes.txt`), added LRU linear-heap SFX eviction so jumpscares never fail to load under tight memory, and wired `horseJumpscare.ogg` for World 5 boss deaths.
+- **Four Leaf Marathon (`3-11`) Physics & 60 FPS**: Added symmetric corner normal averaging in `physics.c`, a 32×32 static spatial grid for collision queries, exact `10.0` JumpPad radius, and `jump_death_buffer = 5`.
+- **Horse Warning (`5-3`)**: Implemented `PS_WINFAKE` Fake Stage Clear -> `EMERGENCY BROADCAST!!!` sequence and `PROG_NORMAL` level progression so `5-3` no longer hangs in the hole.
+- **Missing Backgrounds & Texture RAM**: Raised CIA linear heap to `124MB` (`meta/cia.rsf`), capped oversized level/tile sheets to 512×512 with `rgba4` overlays/tiles + OOM audio eviction, and added baking for `VideoStreamPlayer` (`3-4` pipes), `TextureRect`/`earthbound.gdshader` (World 6), `ColorRect` (`endless_grid_bg`), and `Parallax2D`/`ParallaxLayer`.
+- **World 2 Lighting**: Fixed `BakedLight2D` `SubViewport` filtering (preventing `CombinedLights` leaks) and replaced raw additive light drawing with Godot's `base_rgb * light_map` accumulation.
+- **Moving Jump Pads & Portals**: Exported `AnimationPlayer` `:position` tracks (`TRACK_JUMPPAD`, `TRACK_PORTAL`, `TRACK_GOAL`) so `2-16` Trickshot, `5-15`, and `P-15` animate properly.
+- **Chuckle Coaster (`3-18`)**: Fixed OOM black screen, baked sky/hills backdrop, added dynamic scrolling rails, lane warning indicators + SFX, coin counter, and top HUD author shrink-to-fit.
+- **Stylus-First UI, Upgraded CIA Banner & Cleanup**: Generous tap targets and touch navigation/scrolling across all menus, upgraded `Banner1` artwork and 2.9s golf-sequence jingle, and removed the "Oops" screen.
 
 ## Features (v1.0.0)
 
@@ -38,14 +49,14 @@ SOURCE=/path/to/uncanny-cat-golf-source ./build.sh convert
 
 ## Where the game's files live
 
-The game reads its converted files from `sdmc:/3ds/Uncanny Cat Golf/` when that folder is there, and otherwise from inside the 3dsx (test builds carry them). With neither, it shows an "Oops" screen saying where to put them.
+The game reads its converted files from `sdmc:/3ds/Uncanny Cat Golf/` when that folder is there, and otherwise from inside the built-in RomFS (`.3dsx` and `.cia` release builds are self-contained).
 
 ```
-LEAN=1 ./build.sh 3ds   # the release kind: about 750 KB, only the port's own art inside (romfs/port/)
+LEAN=1 ./build.sh 3ds   # lean build: about 750 KB, only the port's own art inside (romfs/port/)
 ./build.sh sdcard       # the game's files as the "Uncanny Cat Golf" folder for the SD card's 3ds/ folder
 ```
 
-The port's own art (the intro credits, NickBin's logo, the Oops screen's cat and sad trombone) is made by `tools/convert/credits.py` from `port-art/` and never uses the game's files; `port-art/README.md` lists where each picture comes from.
+The port's own art (the intro credits and NickBin's logo) is made by `tools/convert/credits.py` from `port-art/` and never uses the game's files; `port-art/README.md` lists where each picture comes from.
 
 ## When the game gets an update
 
@@ -53,6 +64,7 @@ See [UPDATING.md](UPDATING.md): `python tools/game_update.py diff <new source>` 
 
 ## Controls
 
-- Touch anywhere on the course, pull back, and let go to shoot.
+- **Menus**: Full touch/stylus navigation across Main Menu, Playthroughs, Level Select, Settings, Summer Villa, Costumes, Sound Test, Mystery Phone, and Credits (D-pad / A / B also supported).
+- **Gameplay**: Touch anywhere on the course, pull back, and let go to shoot.
 - Pause: the II button or START. Restart: the Y button (top right) or Y. Skip a level: hold >> or X.
 - L: switch between the zoomed course (fills the bottom screen, follows the cat) and the whole course.

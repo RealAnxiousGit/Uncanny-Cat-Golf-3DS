@@ -1,6 +1,7 @@
 // Sound effects and music from the game's own Ogg files (decoded with Tremor).
 #pragma once
 #include <stdbool.h>
+#include <stddef.h>
 
 bool audio_init(void);
 void audio_exit(void);
@@ -21,3 +22,4 @@ int music_beat(void);      // the music's current beat (from its BPM), -1 if unk
 bool audio_bg_step(void);
 void audio_bg_set(bool on);
 void audio_set_volumes(float master, float music, float sound);
+void audio_evict_unused(size_t target_free);

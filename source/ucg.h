@@ -76,17 +76,20 @@ enum {
     LF_GOLDEN_TEE = 64,  // 5-18 golden_tee.gd: results_no_progress + golden tee drop
     LF_SANTA_SCROLL = 128, // P-15 santa.gd: upward vertical camera scroll + left/bottom OB
     LF_METRONOME = 256,  // level.gd metronome_level
+    LF_SWITCH_BG = 512,  // 3-4 JumbleHouse: switch_state swaps floor_u <-> floor_u2
 };
 
-// an animation that moves the game (levels.py level_tracks): wind on the cat, a goal on a path
-enum { TRACK_WIND = 1, TRACK_GOAL = 2 };
-#define MAX_TRACKS 4
+// an animation that moves the game (levels.py level_tracks): wind, goal, jump pads, portals
+enum { TRACK_WIND = 1, TRACK_GOAL = 2, TRACK_JUMPPAD = 3, TRACK_PORTAL = 4 };
+#define MAX_TRACKS 16
 typedef struct {
-    int kind, n;
+    int kind, target, n;
     bool loop, discrete;
     float length;
     float *t, *x, *y;
 } Track2;
+
+#define PHYS_GRID_N 32
 
 typedef struct {
     char id[16];
@@ -102,6 +105,10 @@ typedef struct {
     bool has_over;
     int nshapes;
     Shape *shapes;
+    int *grid_off;
+    int *grid_idx;
+    uint32_t *grid_mark;
+    uint32_t grid_gen;
     int nobjs;
     ObjDef *objs;
     int nzones;

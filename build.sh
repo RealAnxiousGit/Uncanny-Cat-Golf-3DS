@@ -37,7 +37,7 @@ case "$cmd" in
     ;;
   3ds)
     rm -rf gen romfs && ln -s "$WORK/build" gen
-    if [ "${LEAN:-0}" = 1 ]; then # only the port's own files (intro credits, Oops screen)
+    if [ "${LEAN:-0}" = 1 ]; then # only the port's own files (intro credits)
       rm -rf "$WORK/lean" && mkdir -p "$WORK/lean/romfs" && cp -r "$WORK/build/romfs/port" "$WORK/lean/romfs/"
       ln -s "$WORK/lean/romfs" romfs
     else

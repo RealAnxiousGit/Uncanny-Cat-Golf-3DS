@@ -4,8 +4,10 @@ Covers what the levels use for scenery: Sprite2D, AnimatedSprite2D (first
 frame), Polygon2D, TileMapLayer, CanvasModulate, PointLight2D (added on top),
 and the colour-swap shader. Anything else is skipped and reported.
 """
+import io
 import math
 import os
+import subprocess
 
 import numpy as np
 from PIL import Image
@@ -166,7 +168,7 @@ def noise_texture(tex):
 
 # --- shaders ----------------------------------------------------------------
 
-def material_fn(mat, unsupported):
+def material_fn(mat, unsupported, tc=None):
     """Returns a function that recolours a straight-alpha RGBA array, or None."""
     if not isinstance(mat, Sub) or mat.type != "ShaderMaterial":
         return None
@@ -177,6 +179,23 @@ def material_fn(mat, unsupported):
                   for k in ("HighShade", "MidShade", "LowShade", "ExtraShade")]
         alpha = float(mat.get("shader_parameter/alpha", 1.0))
         return colorswap_fn(shades, alpha)
+    if name == "earthbound.gdshader" and tc is not None:
+        pal = mat.get("shader_parameter/palette")
+        got = tc.texture(pal) if pal is not None else None
+        if got is not None:
+            parr, (px, py, pw, ph) = got
+            row = parr[int(py), int(px):int(px + pw), :3]
+            if len(row) > 0:
+                def eb_fn(arr):
+                    idx = np.clip((arr[..., 0] * (len(row) - 1) + 0.5).astype(np.int32), 0, len(row) - 1)
+                    out = np.empty_like(arr)
+                    out[..., :3] = row[idx]
+                    out[..., 3] = arr[..., 3]
+                    return out
+                return eb_fn
+        return None
+    if name in ("moving_texture.gdshader", "moving_texture_special.gdshader", "sleepy.gdshader", "blackout.gdshader", "coaster_bend.gdshader"):
+        return None
     unsupported.add("shader " + name)
     return None
 
@@ -409,7 +428,7 @@ def draw_sprite(cv, tc, node, xf, tex, modulate):
     tx0 = rx + (fw if flip_h else 0) - a * ox
     ty0 = ry + (fh if flip_v else 0) - e * oy
     uv = (a, 0.0, tx0, 0.0, e, ty0)
-    fn = material_fn(effective_material(node), tc.unsupported)
+    fn = material_fn(effective_material(node), tc.unsupported, tc)
     cv.draw_textured(xf, arr, (rx, ry, fw, fh), quad, uv, modulate, False, fn)
 
 
@@ -450,7 +469,7 @@ def draw_polygon(cv, tc, node, xf, modulate):
     wrap = int(node.get("texture_repeat", 0) or 0) in (2, 3)
     if node.get("uv"):
         wrap = wrap  # explicit UVs: rare in levels; fall back to point mapping
-    fn = material_fn(effective_material(node), tc.unsupported)
+    fn = material_fn(effective_material(node), tc.unsupported, tc)
     cv.draw_textured(xf, arr, (rx, ry, rw, rh), pts, m, mod, wrap, fn, poly=pts)
 
 
@@ -517,7 +536,7 @@ def draw_tilemap(cv, tc, project, node, xf, modulate, collect=None):
         tc.cache[key] = TileSetInfo(project, tc, tset)
     tsi = tc.cache[key]
     tw, th = tsi.tile_size
-    fn = material_fn(effective_material(node), tc.unsupported)
+    fn = material_fn(effective_material(node), tc.unsupported, tc)
     for (x, y, src, ax, ay, alt) in tile_map_cells(node.get("tile_map_data")):
         t = tsi.tile(src, ax, ay, alt)
         if t is None:
@@ -584,6 +603,149 @@ def draw_light(cv, tc, node, xf):
     mod = (col[0] * energy * col[3], col[1] * energy * col[3], col[2] * energy * col[3], 1.0)
     cv.draw_textured(xf, arr, (rx, ry, rw, rh), quad, uv, mod, False, None, add=True)
 
+
+def accum_light(light_cv, tc, node, xf):
+    """Accumulates a PointLight2D (or BakedLight2D with a child SubViewport) into an additive light Canvas."""
+    blend = int(node.get("blend_mode", 0) or 0)
+    if blend != 0:
+        return
+    energy = float(node.get("energy", 1.0) or 1.0)
+    col = S.color(node.get("color"))
+    lmod = (col[0] * energy * col[3], col[1] * energy * col[3], col[2] * energy * col[3], 1.0)
+    sv = None
+    for c in node.children:
+        if c.type == "SubViewport":
+            sv = c
+            break
+    if sv is not None:
+        vw, vh = S.vec(sv.get("size"), (512.0, 512.0))
+        base_xf = S.mul(xf, (1.0, 0.0, -vw * 0.5, 0.0, 1.0, -vh * 0.5))
+        tmp = Canvas(light_cv.size, light_cv.x0, light_cv.y0, light_cv.scale)
+        items = [n for n in sv.walk() if n is not sv and S.visible(n)
+                 and n.type in ("Sprite2D", "AnimatedSprite2D", "Polygon2D")]
+        items.sort(key=lambda n: (S.global_z(n), n.index))
+        for n in items:
+            nxf = S.mul(base_xf, S.global_xform(n, stop=sv))
+            nmod = S.global_modulate(n)
+            if n.type == "Sprite2D":
+                draw_sprite(tmp, tc, n, nxf, n.get("texture"), nmod)
+            elif n.type == "AnimatedSprite2D":
+                draw_sprite(tmp, tc, n, nxf, B_frame_tex(n) if False else frame_texture(n), nmod)
+            elif n.type == "Polygon2D":
+                draw_polygon(tmp, tc, n, nxf, nmod)
+        light_cv.px[..., :3] += tmp.px[..., :3] * np.array(lmod[:3], np.float32)
+        return
+    tex = node.get("texture")
+    got = tc.texture(tex)
+    if got is None:
+        return
+    arr, (rx, ry, rw, rh) = got
+    sc = float(node.get("texture_scale", 1.0) or 1.0)
+    ox, oy = S.vec(node.get("offset"))
+    w, h = rw * sc, rh * sc
+    quad = [(ox - w / 2, oy - h / 2), (ox + w / 2, oy - h / 2), (ox + w / 2, oy + h / 2), (ox - w / 2, oy + h / 2)]
+    uv = (1 / sc, 0.0, rx - (ox - w / 2) / sc, 0.0, 1 / sc, ry - (oy - h / 2) / sc)
+    light_cv.draw_textured(xf, arr, (rx, ry, rw, rh), quad, uv, lmod, False, None, add=True)
+
+
+def draw_texturerect(cv, tc, node, xf, modulate):
+    got = tc.texture(node.get("texture"))
+    if got is None:
+        return
+    arr, (rx, ry, rw, rh) = got
+    l = float(node.get("offset_left", 0) or 0)
+    t = float(node.get("offset_top", 0) or 0)
+    r = float(node.get("offset_right", 0) or 0)
+    b = float(node.get("offset_bottom", 0) or 0)
+    w, h = r - l, b - t
+    if w <= 0 or h <= 0:
+        w, h = rw, rh
+    quad = [(l, t), (l + w, t), (l + w, t + h), (l, t + h)]
+    stretch = int(node.get("stretch_mode", 0) or 0)
+    if stretch == 1:
+        uv = (1.0, 0.0, rx - l, 0.0, 1.0, ry - t)
+        wrap = True
+    else:
+        kx, ky = rw / w, rh / h
+        uv = (kx, 0.0, rx - kx * l, 0.0, ky, ry - ky * t)
+        wrap = False
+    fn = material_fn(effective_material(node), tc.unsupported, tc)
+    cv.draw_textured(xf, arr, (rx, ry, rw, rh), quad, uv, modulate, wrap, fn)
+
+
+def draw_colorrect(cv, tc, node, xf, modulate):
+    l = float(node.get("offset_left", 0) or 0)
+    t = float(node.get("offset_top", 0) or 0)
+    r = float(node.get("offset_right", 0) or 0)
+    b = float(node.get("offset_bottom", 0) or 0)
+    if r <= l or b <= t:
+        return
+    quad = [(l, t), (r, t), (r, b), (l, b)]
+    col = S.color(node.get("color"))
+    mat = effective_material(node)
+    if isinstance(mat, Sub) and mat.type == "ShaderMaterial":
+        sh = mat.get("shader")
+        sname = os.path.basename(sh.path) if isinstance(sh, Ext) else str(sh)
+        if sname == "endless_grid_bg.gdshader":
+            px, py = S.vec(mat.get("shader_parameter/period"), (128.0, 128.0))
+            gw, gh = max(8, int(round(abs(px)))), max(8, int(round(abs(py))))
+            key = ("egrid", gw, gh)
+            if key not in tc.cache:
+                arr = np.zeros((gh, gw, 4), np.float32)
+                lw = max(2, min(4, gw // 32))
+                arr[:lw, :, :] = 1.0
+                arr[:, :lw, :] = 1.0
+                tc.cache[key] = arr
+            arr = tc.cache[key]
+            shade = S.color(mat.get("shader_parameter/HighShade"), None)
+            if shade is not None:
+                alpha = float(mat.get("shader_parameter/alpha", 0.8) or 0.8)
+                col = (shade[0], shade[1], shade[2], alpha)
+            mod = tuple(m * c for m, c in zip(modulate, col))
+            uv = (1.0, 0.0, -l, 0.0, 1.0, -t)
+            cv.draw_textured(xf, arr, (0, 0, gw, gh), quad, uv, mod, True, None)
+            return
+        if sname in ("colorswap.gdshader", "colorswapShiny.gdshader"):
+            shade = S.color(mat.get("shader_parameter/HighShade"), col)
+            col = shade
+    mod = tuple(m * c for m, c in zip(modulate, col))
+    cv.draw_textured(xf, None, None, quad, None, mod, poly=quad)
+
+
+def draw_video_bg(cv, project, tc, node, xf, modulate):
+    st = node.get("stream")
+    if not isinstance(st, Ext):
+        return
+    fs = project.fs(st.path)
+    if not os.path.exists(fs):
+        return
+    key = ("vid", st.path)
+    if key not in tc.cache:
+        arr = None
+        for seek in (["-ss", "14"], []):
+            cmd = ["ffmpeg", "-v", "error"] + seek + ["-i", fs, "-vframes", "1", "-f", "image2pipe", "-vcodec", "png", "-"]
+            r = subprocess.run(cmd, capture_output=True)
+            if r.returncode == 0 and r.stdout:
+                im = Image.open(io.BytesIO(r.stdout)).convert("RGBA")
+                arr = np.asarray(im, dtype=np.float32) / 255.0
+                break
+        tc.cache[key] = arr
+    arr = tc.cache[key]
+    if arr is None:
+        return
+    l = float(node.get("offset_left", -320) or 0)
+    t = float(node.get("offset_top", -320) or 0)
+    r = float(node.get("offset_right", 320) or 0)
+    b = float(node.get("offset_bottom", 320) or 0)
+    w, h = r - l, b - t
+    if w <= 0 or h <= 0:
+        return
+    ah, aw = arr.shape[:2]
+    kx, ky = aw / w, ah / h
+    quad = [(l, t), (r, t), (r, b), (l, b)]
+    uv = (kx, 0.0, -kx * l, 0.0, ky, -ky * t)
+    cv.draw_textured(xf, arr, (0, 0, aw, ah), quad, uv, modulate, False, None)
+
 def draw_ninepatch(cv, tc, node, xf, modulate, rect=None, colorfn=None):
     """NinePatchRect. rect = (x, y, w, h) in xf's space (defaults to the node's offsets)."""
     got = tc.texture(node.get("texture"))
@@ -608,7 +770,7 @@ def draw_ninepatch(cv, tc, node, xf, modulate, rect=None, colorfn=None):
     ys_d = [Y, Y + mt, Y + H - mb, Y + H]
     xs_s = [rx, rx + ml, rx + rw - mr, rx + rw]
     ys_s = [ry, ry + mt, ry + rh - mb, ry + rh]
-    fn = colorfn if colorfn is not None else material_fn(effective_material(node), tc.unsupported)
+    fn = colorfn if colorfn is not None else material_fn(effective_material(node), tc.unsupported, tc)
     for j in range(3):
         for i in range(3):
             dx0, dx1, dy0, dy1 = xs_d[i], xs_d[i + 1], ys_d[j], ys_d[j + 1]

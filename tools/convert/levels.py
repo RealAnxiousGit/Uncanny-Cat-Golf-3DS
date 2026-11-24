@@ -128,7 +128,7 @@ def _kind_params(kind, n):
     if kind == "jumppad":  # jump_pad.gd
         out += ["direction=%s" % _fmt(float(n.get("direction", 0) or 0)),
                 "speed_granted=%s" % _fmt(float(n.get("speed_granted", 0) or 0)),
-                "radius=%s" % _fmt(_circle_radius(n, 16.0))]
+                "radius=%s" % _fmt(_circle_radius(n, 10.0))]
     if kind == "spawner":  # baddie_spawner.gd
         d = S.vec(n.get("b_direction"))
         out += ["enemy=%d" % _enemy_kind(n.get("enemy_to_spawn")),
@@ -332,9 +332,19 @@ def _key_value(keys, t):
     return values[-1]
 
 
-def level_tracks(root, goal_node, player_node):
-    """Autoplaying animations that move the game: wind (the player's additional_velocity) and a goal
-    carried along a path (PathFollow2D progress). Returns ["track <kind> <len> <loop> <n> t x y ..."]."""
+def level_tracks(root, goal_node, player_node, objects=(), node_of=()):
+    """Autoplaying animations that move the game: wind, goal, jump pads, and portals.
+    Returns ["track <kind> <target> <len> <loop> <disc> <n> t x y ..."]."""
+    pad_idx = {}
+    portal_idx = {}
+    pi = qi = 0
+    for oi, (kind, *_rest) in enumerate(objects):
+        if kind == "jumppad":
+            pad_idx[id(node_of[oi])] = pi
+            pi += 1
+        elif kind == "portal":
+            portal_idx[id(node_of[oi])] = qi
+            qi += 1
     out = []
     for n in root.walk():
         if n.type != "AnimationPlayer" or not n.get("autoplay"):
@@ -352,10 +362,13 @@ def level_tracks(root, goal_node, player_node):
         base = n.parent if n.get("root_node") is None else _resolve(n, n.get("root_node"))
         i = 0
         while anim.get("tracks/%d/path" % i) is not None:
-            path = str(anim.get("tracks/%d/path" % i))
-            keys = anim.get("tracks/%d/keys" % i) or {}
+            ti = i
+            path = str(anim.get("tracks/%d/path" % ti))
+            keys = anim.get("tracks/%d/keys" % ti) or {}
+            ttype = anim.get("tracks/%d/type" % ti)
+            interp = int(anim.get("tracks/%d/interp" % ti) or 0)
             i += 1
-            if anim.get("tracks/%d/type" % (i - 1)) not in (None, "value") or ":" not in path:
+            if ttype not in (None, "value") or ":" not in path:
                 continue
             node_path, prop = path.rsplit(":", 1)
             target = _resolve(base, node_path) if base is not None else None
@@ -366,8 +379,8 @@ def level_tracks(root, goal_node, player_node):
                 for t, v in zip(keys.get("times") or [], keys.get("values") or []):
                     x, y = S.vec(v)
                     ks.append("%s %s %s" % (_fmt(float(t)), _fmt(x), _fmt(y)))
-                out.append("track wind %s %d 1 %d %s" % (_fmt(length), loop, len(ks), " ".join(ks)))
-            if prop == "progress" and target.type == "PathFollow2D" and goal_node is not None:
+                out.append("track wind 0 %s %d 1 %d %s" % (_fmt(length), loop, len(ks), " ".join(ks)))
+            elif prop == "progress" and target.type == "PathFollow2D" and goal_node is not None:
                 x = goal_node
                 while x is not None and x is not target:
                     x = x.parent
@@ -388,7 +401,45 @@ def level_tracks(root, goal_node, player_node):
                     px, py = _curve_at(poly, dist, float(s))
                     wx, wy = S.apply(gx, (px + off[0], py + off[1]))
                     ks.append("%s %s %s" % (_fmt(t), _fmt(wx), _fmt(wy)))
-                out.append("track goal %s %d 0 %d %s" % (_fmt(length), loop, len(ks), " ".join(ks)))
+                out.append("track goal 0 %s %d 0 %d %s" % (_fmt(length), loop, len(ks), " ".join(ks)))
+            elif prop == "position" and (target is goal_node or id(target) in pad_idx or id(target) in portal_idx):
+                if target is goal_node:
+                    tkind, tidx = "goal", 0
+                elif id(target) in pad_idx:
+                    tkind, tidx = "jumppad", pad_idx[id(target)]
+                else:
+                    tkind, tidx = "portal", portal_idx[id(target)]
+                pxf = S.global_xform(target.parent) if target.parent is not None else S.IDENT
+                times = list(keys.get("times") or [])
+                values = list(keys.get("values") or [])
+                if not times:
+                    continue
+                disc = 1 if keys.get("update") == 1 else 0
+                ks = []
+                if interp == 2 and not disc and len(times) >= 2:
+                    steps = max(4, int(round(length * 10)))
+                    for k in range(steps + 1):
+                        t = length * k / steps
+                        if t <= times[0]:
+                            lx, ly = S.vec(values[0])
+                        elif t >= times[-1]:
+                            lx, ly = S.vec(values[-1])
+                        else:
+                            j = 1
+                            while j < len(times) and t >= times[j]:
+                                j += 1
+                            f = (t - times[j - 1]) / max(1e-6, times[j] - times[j - 1])
+                            f = f * f * (3.0 - 2.0 * f)
+                            av, bv = S.vec(values[j - 1]), S.vec(values[j])
+                            lx, ly = av[0] + (bv[0] - av[0]) * f, av[1] + (bv[1] - av[1]) * f
+                        wx, wy = S.apply(pxf, (lx, ly))
+                        ks.append("%s %s %s" % (_fmt(t), _fmt(wx), _fmt(wy)))
+                else:
+                    for t, v in zip(times, values):
+                        lx, ly = S.vec(v)
+                        wx, wy = S.apply(pxf, (lx, ly))
+                        ks.append("%s %s %s" % (_fmt(float(t)), _fmt(wx), _fmt(wy)))
+                out.append("track %s %d %s %d %d %d %s" % (tkind, tidx, _fmt(length), loop, disc, len(ks), " ".join(ks)))
     return out
 
 
@@ -640,7 +691,6 @@ def convert_level(project, tc, res_path, out_dir, out_name, report):
             goal_node = n
         if base == "player.tscn" and player_node is None:
             player_node = n
-    tracks = level_tracks(root, goal_node, player_node)
     lights_hidden = set()  # lights_out_event.gd: what goes dark (baked again without it: <id>_u2 / _o2)
     node_of = []  # the scene node behind each object, to link slots to their tokens
     slot_links = []  # (object index, token node)
@@ -883,13 +933,35 @@ def convert_level(project, tc, res_path, out_dir, out_name, report):
         player_index = 1 << 30
         report.append("%s: no player found" % lid)
 
+    tracks = level_tracks(root, goal_node, player_node, objects, node_of)
+    switch_bg_colors = None
+    for n in root.walk():
+        if n.type == "VideoStreamPlayer" and S.visible(n) and n.get("bg_colors"):
+            cols = [S.color(c) for c in (n.get("bg_colors") or [])]
+            if len(cols) >= 2:
+                switch_bg_colors = cols
+                if "switch_bg" not in extra_flags:
+                    extra_flags.append("switch_bg")
+            break
+
+    def in_subviewport(n):
+        x = n.parent
+        while x is not None:
+            if x.type == "SubViewport":
+                return True
+            x = x.parent
+        return False
+
+    DRAWABLE_TYPES = ("Sprite2D", "AnimatedSprite2D", "Polygon2D", "TileMapLayer", "PointLight2D",
+                      "NinePatchRect", "TextureRect", "ColorRect", "VideoStreamPlayer")
+
     # collision + drawables
     modulate_node = None
     shapes = []
     draw_items = []
     modulate_canvas = None
     for n in root.walk():
-        if n is root or in_dynamic(n):
+        if n is root or in_dynamic(n) or in_subviewport(n):
             continue
         if n.type == "CanvasLayer" or S.in_canvas_layer(n):
             continue
@@ -920,8 +992,7 @@ def convert_level(project, tc, res_path, out_dir, out_name, report):
             continue
         if not S.visible(n):
             continue
-        if n.type in ("Sprite2D", "AnimatedSprite2D", "Polygon2D", "TileMapLayer", "PointLight2D", "NinePatchRect") \
-                and id(n) not in tile_groups:
+        if n.type in DRAWABLE_TYPES and id(n) not in tile_groups:
             draw_items.append(n)
         elif n.scene and not in_dynamic(n):
             pass  # instanced deco: its children are walked and drawn individually
@@ -929,7 +1000,7 @@ def convert_level(project, tc, res_path, out_dir, out_name, report):
             report_scripts.add(n.scene)
             report.append("note: scripted scene drawn as static: " + n.scene)
 
-    size = 512 if bounds <= 256 else 1024
+    size = 512
     scale = size / (2.0 * bounds)
     draw_items.sort(key=lambda n: (S.global_z(n), n.index))
 
@@ -941,22 +1012,26 @@ def convert_level(project, tc, res_path, out_dir, out_name, report):
             x = x.parent
         return False
 
-    under, over = _bake(project, tc, draw_items, size, bounds, scale, player_index, modulate_canvas, set(), hidden_by)
-    if lights_hidden:  # the lights-out look
+    under, over = _bake(project, tc, draw_items, size, bounds, scale, player_index, modulate_canvas, set(), hidden_by,
+                         video_tint=switch_bg_colors[0] if switch_bg_colors else None, out_name=out_name)
+    if switch_bg_colors:
+        under2, over2 = _bake(project, tc, draw_items, size, bounds, scale, player_index, modulate_canvas, set(), hidden_by,
+                              video_tint=switch_bg_colors[1], out_name=out_name)
+    elif lights_hidden:  # the lights-out look
         cm = None if modulate_node is not None and id(modulate_node) in lights_hidden else modulate_canvas
-        under2, over2 = _bake(project, tc, draw_items, size, bounds, scale, player_index, cm, lights_hidden, hidden_by)
+        under2, over2 = _bake(project, tc, draw_items, size, bounds, scale, player_index, cm, lights_hidden, hidden_by,
+                              out_name=out_name)
     elif alt_shown or alt_canvas is not None:  # the fake goal's look: its objects shown, the new colour
         saved = [(t, t.props.get("visible")) for t in alt_shown]
         for t in alt_shown:
             t.props["visible"] = True
         items2 = []
         for n in root.walk():
-            if n is root or in_dynamic(n) or n.type == "CanvasLayer" or S.in_canvas_layer(n):
+            if n is root or in_dynamic(n) or in_subviewport(n) or n.type == "CanvasLayer" or S.in_canvas_layer(n):
                 continue
             if n.type in SKIP_TYPES or not S.visible(n):
                 continue
-            if n.type in ("Sprite2D", "AnimatedSprite2D", "Polygon2D", "TileMapLayer", "PointLight2D",
-                          "NinePatchRect") and id(n) not in tile_groups:
+            if n.type in DRAWABLE_TYPES and id(n) not in tile_groups:
                 items2.append(n)
         for t, v in saved:
             if v is None:
@@ -965,7 +1040,8 @@ def convert_level(project, tc, res_path, out_dir, out_name, report):
                 t.props["visible"] = v
         items2.sort(key=lambda n: (S.global_z(n), n.index))
         cm = alt_canvas if alt_canvas is not None else modulate_canvas
-        under2, over2 = _bake(project, tc, items2, size, bounds, scale, player_index, cm, set(), hidden_by)
+        under2, over2 = _bake(project, tc, items2, size, bounds, scale, player_index, cm, set(), hidden_by,
+                              out_name=out_name)
     else:
         under2 = over2 = None
     # each switchable layer: its own picture file (<id>_t<group>.t3x; too big for the object atlas),
@@ -986,7 +1062,7 @@ def convert_level(project, tc, res_path, out_dir, out_name, report):
                 x0, x1, y0, y1 = xs.min(), xs.max() + 1, ys.min(), ys.max() + 1
                 crop = img.crop((x0, y0, x1, y1))
                 px = DYN_PX
-                while max(crop.size) > 1024:  # tex3ds tops out at 1024: halve it
+                while max(crop.size) > 512:  # keep switchable tile layers <= 512x512 (<= 0.5 MB rgba4)
                     crop = crop.resize(((crop.size[0] + 1) // 2, (crop.size[1] + 1) // 2))
                     px *= 0.5
                 fp = os.path.join(out_dir, "%s_t%d.png" % (out_name, gid))
@@ -1054,17 +1130,41 @@ def convert_level(project, tc, res_path, out_dir, out_name, report):
             "dyn": dyn_files, "tiles": tile_files}
 
 
-def _bake(project, tc, draw_items, size, bounds, scale, player_index, modulate_canvas, hidden, hidden_by):
+def _parallax_world_xform(n, bounds):
+    """For items inside ParallaxLayer / Parallax2D, apply Parallax2D scroll_offset or center ParallaxLayer."""
+    x = n.parent
+    while x is not None:
+        if x.type == "ParallaxLayer":
+            return S.IDENT
+        if x.type == "Parallax2D":
+            sx, sy = S.vec(x.get("scroll_offset"), (0.0, 0.0))
+            xf = S.global_xform(n)
+            return (xf[0], xf[1], xf[2] + sx, xf[3], xf[4], xf[5] + sy)
+        x = x.parent
+    return None
+
+
+def _bake(project, tc, draw_items, size, bounds, scale, player_index, modulate_canvas, hidden, hidden_by,
+          video_tint=None, out_name=""):
     """The course's flat pictures: under the cat and over it, leaving out what is hidden."""
     under = B.Canvas(size, -bounds, -bounds, scale)
     over = B.Canvas(size, -bounds, -bounds, scale)
+    if out_name == "3_18":
+        # Chuckle Coaster: fill the sky/hills backdrop behind the coaster track
+        sky = [(-bounds, -bounds), (bounds, -bounds), (bounds, bounds), (-bounds, bounds)]
+        under.draw_textured(S.IDENT, None, None, sky, None, (0.42, 0.76, 0.96, 1.0), poly=sky)
+        hills = [(-bounds, 120.0), (bounds, 120.0), (bounds, bounds), (-bounds, bounds)]
+        under.draw_textured(S.IDENT, None, None, hills, None, (0.28, 0.64, 0.24, 1.0), poly=hills)
     lights = []
     for n in draw_items:
         if hidden and hidden_by(n, hidden):
             continue
+        if out_name == "3_18" and "/Warnings/" in n.path():
+            continue
         z = S.global_z(n)
         target = under if (z < 0 or (z == 0 and n.index < player_index)) else over
-        xf = S.global_xform(n)
+        pxf = _parallax_world_xform(n, bounds)
+        xf = pxf if pxf is not None else S.global_xform(n)
         mod = S.global_modulate(n)
         if n.type == "Sprite2D":
             B.draw_sprite(target, tc, n, xf, n.get("texture"), mod)
@@ -1078,11 +1178,27 @@ def _bake(project, tc, draw_items, size, bounds, scale, player_index, modulate_c
             lights.append((n, xf))
         elif n.type == "NinePatchRect":
             B.draw_ninepatch(target, tc, n, S.global_xform(n.parent), mod)
+        elif n.type == "TextureRect":
+            B.draw_texturerect(target, tc, n, xf, mod)
+        elif n.type == "ColorRect":
+            B.draw_colorrect(target, tc, n, xf, mod)
+        elif n.type == "VideoStreamPlayer":
+            vmod = tuple(a * b for a, b in zip(mod, video_tint)) if video_tint is not None else mod
+            B.draw_video_bg(target, project, tc, n, xf, vmod)
+    base_u = under.px[..., :3].copy()
+    base_o = over.px[..., :3].copy()
     if modulate_canvas is not None:
-        under.multiply(modulate_canvas)
-        over.multiply(modulate_canvas)
-    for n, xf in lights:
-        B.draw_light(under, tc, n, xf)
+        mc = modulate_canvas
+        if max(mc[0], mc[1], mc[2]) < 0.12:
+            mc = (max(mc[0], 0.18), max(mc[1], 0.18), max(mc[2], 0.18), mc[3])
+        under.multiply(mc)
+        over.multiply(mc)
+    if lights:
+        light_cv = B.Canvas(size, -bounds, -bounds, scale)
+        for n, xf in lights:
+            B.accum_light(light_cv, tc, n, xf)
+        under.px[..., :3] = np.clip(under.px[..., :3] + base_u * light_cv.px[..., :3], 0.0, 1.0)
+        over.px[..., :3] = np.clip(over.px[..., :3] + base_o * light_cv.px[..., :3], 0.0, 1.0)
     return under, over
 
 
