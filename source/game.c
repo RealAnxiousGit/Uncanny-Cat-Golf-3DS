@@ -206,7 +206,7 @@ static void dog_tick(Game *g, int i) {
         b->vel = v2bounce(b->vel, c.normal);
         g->events |= EV_DOGBUMP;
         int o = c.shape - g->lv.nshapes;
-        if (o >= 0) {
+        if (o >= 0 && o < g->nbodies) {
             Body *ob = &g->bodies[o];
             if (ob->type == OBJ_SKULL || ob->type == OBJ_CAR) baddie_death(g, o);
             else if (ob->type == OBJ_DBLOCK) block_hit(g, o); // key doors only open for the cat
@@ -791,7 +791,30 @@ void game_start(Game *g, const LevelDef *lv, int mode, const GameSettings *set) 
         if (g->scoins[c].ring >= 0 && g->scoins[c].ring < g->nrings) g->rings[g->scoins[c].ring].ncoins++;
     tiles_apply(g); // level.gd _ready(): switch(); also undoes the last try's switches
     for (int i = 0; i < g->nbodies; i++) body_shape(g, i);
-    phys_set_dynamic(g->body_shapes, g->nbodies);
+    int n_dyn = g->nbodies;
+    if (g->coaster_on && g->coaster_started && !g->coaster_done) {
+        static const float KW[4][4] = {
+            {-280.0f, -8.0f, -256.0f, 168.0f},  // Left kart wall
+            {-80.0f, -8.0f, -72.0f, 168.0f},    // Right kart wall
+            {-280.0f, -8.0f, -72.0f, 8.0f},     // Top kart wall
+            {-280.0f, 152.0f, -72.0f, 168.0f},  // Bottom kart wall
+        };
+        for (int w = 0; w < 4 && n_dyn < MAX_BODIES + 4; w++) {
+            int idx = n_dyn++;
+            Shape *ks = &g->body_shapes[idx];
+            memset(ks, 0, sizeof(*ks));
+            ks->kind = SHAPE_POLY;
+            ks->n = 4;
+            ks->layers = ks->base = 1u | JUMP_MASK;
+            ks->pts = g->body_pts[idx];
+            ks->pts[0] = v2(KW[w][0], KW[w][1]);
+            ks->pts[1] = v2(KW[w][2], KW[w][1]);
+            ks->pts[2] = v2(KW[w][2], KW[w][3]);
+            ks->pts[3] = v2(KW[w][0], KW[w][3]);
+            shape_update_bbox(ks);
+        }
+    }
+    phys_set_dynamic(g->body_shapes, n_dyn);
     g->sand_claimer = -1;
     g->jump_pad = -1;
     g->wind_key = -1;
@@ -1229,7 +1252,8 @@ static void player_tick(Game *g, const GameInput *in) {
                                    g->pstate == PS_JUMP ? JUMP_MASK : PLAYER_MASK);
     if (c.hit) {
         bool hit_moving_wall = false;
-        int body = c.shape - g->lv.nshapes; // >= 0: a block, door or skull
+        int raw_body = c.shape - g->lv.nshapes; // >= 0: a block, door or skull (excluding extra virtual walls)
+        int body = (raw_body >= 0 && raw_body < g->nbodies) ? raw_body : -1;
         if (g->pstate == PS_MOVING) {
             if (body >= 0 && (g->bodies[body].type == OBJ_SKULL || g->bodies[body].type == OBJ_CAR)) {
                 hit_moving_wall = true;
@@ -1681,10 +1705,13 @@ static void areas_tick(Game *g) {
                     check_slots(g);
                 }
             if (g->coins[i].mult) {
-                g->level_bonus += g->coins[i].score + g->coins[i].multval * g->coin_multiplier;
+                int pts = g->coins[i].score + g->coins[i].multval * g->coin_multiplier;
+                g->coins[i].popup_score = pts;
+                g->level_bonus += pts;
                 if (g->coin_multiplier <= 9) g->coin_multiplier++;
                 if (g->coin_multiplier >= 6 && !token) g->thought = TH_MONEY;
             } else {
+                g->coins[i].popup_score = g->coins[i].score;
                 g->level_bonus += g->coins[i].score;
                 if (!token) g->thought = TH_MONEY; // tokens have no do_thought
             }
@@ -1770,7 +1797,7 @@ static void areas_tick(Game *g) {
             if (entered && !g->ash_done) {
                 g->ash_done = true;
                 g->level_bonus += g->ash_score;
-                if (g->mode == MODE_NORMAL) g->events |= EV_ASHBABY; // not in demos (level.mode NORMAL only)
+                if (g->mode == MODE_NORMAL && !(g->set.mods & MOD_EASY)) g->events |= EV_ASHBABY;
             }
         } else if (s->layers == ZONE_POLICE) {
             if (entered && g->police && !g->police_done) police_event(g);
@@ -1778,6 +1805,8 @@ static void areas_tick(Game *g) {
             if (entered && g->coaster_on && !g->coaster_started) {
                 g->coaster_started = true;
                 g->events |= EV_COASTER_START;
+                g->pos.x = clampf(g->pos.x, -256.0f + PLAYER_RADIUS + 1.0f, -80.0f - PLAYER_RADIUS - 1.0f);
+                g->pos.y = clampf(g->pos.y, 8.0f + PLAYER_RADIUS + 1.0f, 152.0f - PLAYER_RADIUS - 1.0f);
             }
         } else if (s->layers == ZONE_SAND) {
             if (entered && g->sand_claimer == -1) {
@@ -1982,7 +2011,30 @@ void game_tick(Game *g, const GameInput *in) {
         if (m > g->lv.bounds + OB_RADIUS) death(g, (g->lv.flags & LF_ALWAYS_OB) ? DEATH_OB : DEATH_BACKROOMS);
     }
 
-    phys_set_dynamic(g->body_shapes, g->nbodies);
+    int n_dyn = g->nbodies;
+    if (g->coaster_on && g->coaster_started && !g->coaster_done) {
+        static const float KW[4][4] = {
+            {-280.0f, -8.0f, -256.0f, 168.0f},  // Left kart wall
+            {-80.0f, -8.0f, -72.0f, 168.0f},    // Right kart wall
+            {-280.0f, -8.0f, -72.0f, 8.0f},     // Top kart wall
+            {-280.0f, 152.0f, -72.0f, 168.0f},  // Bottom kart wall
+        };
+        for (int w = 0; w < 4 && n_dyn < MAX_BODIES + 4; w++) {
+            int idx = n_dyn++;
+            Shape *ks = &g->body_shapes[idx];
+            memset(ks, 0, sizeof(*ks));
+            ks->kind = SHAPE_POLY;
+            ks->n = 4;
+            ks->layers = ks->base = 1u | JUMP_MASK;
+            ks->pts = g->body_pts[idx];
+            ks->pts[0] = v2(KW[w][0], KW[w][1]);
+            ks->pts[1] = v2(KW[w][2], KW[w][1]);
+            ks->pts[2] = v2(KW[w][2], KW[w][3]);
+            ks->pts[3] = v2(KW[w][0], KW[w][3]);
+            shape_update_bbox(ks);
+        }
+    }
+    phys_set_dynamic(g->body_shapes, n_dyn);
     spawners_tick(g);
     slots_tick(g);
     player_tick(g, in);

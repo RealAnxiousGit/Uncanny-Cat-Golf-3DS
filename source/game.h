@@ -126,11 +126,11 @@ typedef struct {
     vec2 dir;
 } DemoShot;
 
-#define MAX_GHOSTS 8
-#define MAX_COINS 64
+#define MAX_GHOSTS 32
+#define MAX_COINS 200
 #define MAX_DEMO_SHOTS 16
-#define MAX_BODIES 64   // blocks, key doors, skulls and cars (they collide)
-#define MAX_PADS 16
+#define MAX_BODIES 192  // blocks, key doors, skulls and cars (they collide)
+#define MAX_PADS 40
 #define MAX_SLOTS 4
 // slot_machine.gd results: which marquee text and sound (slot_sound) to use
 enum { SLOT_DEFAULT, SLOT_JACKPOT, SLOT_HAPPY, SLOT_OK, SLOT_QUESTION, SLOT_PHONE, SLOT_CHERRY, SLOT_EYE, SLOT_BLUE,
@@ -143,9 +143,9 @@ enum { SLOT_DEFAULT, SLOT_JACKPOT, SLOT_HAPPY, SLOT_OK, SLOT_QUESTION, SLOT_PHON
 // smiley_ring.gd: the ring goes (or resets) when its win / lose sound finishes; these are their lengths
 #define RING_WIN_TIME 1.826f
 #define RING_FAIL_TIME 1.371f
-#define MAX_KEYS 12
-#define MAX_PORTALS 8
-#define MAX_HGOALS 8
+#define MAX_KEYS 32
+#define MAX_PORTALS 16
+#define MAX_HGOALS 32
 #define MAX_METROS 4
 #define MAX_MINES 16
 enum { HORSE_NORMAL, HORSE_LOSS, HORSE_WIN, HORSE_DEFEAT };
@@ -230,8 +230,8 @@ typedef struct {
     float goal_r, goal_ry;
     int ncoins;
     // coins, and World 2's speed / stop tokens (collectible.gd with does_speed; spr >= 0)
-    struct { vec2 pos; float r; bool taken; int score, mult, multval; float popup; bool does_speed; float set_speed; int spr;
-             bool nuke, nuke_spawners; } coins[MAX_COINS];
+    struct { vec2 pos; float r; bool taken; int score, mult, multval, popup_score; float popup; bool does_speed;
+             float set_speed; int spr; bool nuke, nuke_spawners; } coins[MAX_COINS];
     float nuke_flash;         // nuke.gd NukeExplosions: a flash over the course (1 -> 0)
     // portal.gd (and player.gd portal_sick)
     int nportals;
@@ -304,8 +304,8 @@ typedef struct {
     int moving_type;          // PMoving.enter(type): 1 keeps the coin multiplier
     int nbodies;
     Body bodies[MAX_BODIES];
-    Shape body_shapes[MAX_BODIES];
-    vec2 body_pts[MAX_BODIES][4];
+    Shape body_shapes[MAX_BODIES + 4];
+    vec2 body_pts[MAX_BODIES + 4][4];
     int nkeys;
     Key keys[MAX_KEYS];
     int held[MAX_KEYS], nheld; // player.has_keys, in pick-up order

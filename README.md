@@ -4,7 +4,16 @@ A Nintendo 3DS port of [Uncanny Cat Golf](https://slappyhappy2000.itch.io/uncann
 
 **This repository contains no part of the game.** No art, music, sounds, levels or text. Everything the 3DS build shows or plays is converted at build time from the game's own source download on itch.io, which you get yourself.
 
-Status: **v1.0.1** — full main game playable on New 3DS and Old 3DS (113 levels across Worlds 0–6, Playthroughs & 15 Modifiers, Endless Shuffle, Summer Villa, Bort Bash, and self-contained `.3dsx` + `.cia`).
+Status: **v1.0.2** — full main game playable on New 3DS and Old 3DS (113 levels across Worlds 0–6, Playthroughs & 15 Modifiers, Endless Shuffle, Summer Villa, Bort Bash, and self-contained `.3dsx` + `.cia`).
+
+## What's new in v1.0.2
+
+- **Rest Stop (`1-18`) Peak & Cross-World Object Caps**: Raised `MAX_COINS` (`64 -> 200`), `MAX_BODIES` (`64 -> 192`), `MAX_GHOSTS` (`8 -> 32`), `MAX_PADS` (`16 -> 40`), `MAX_KEYS` (`12 -> 32`), `MAX_PORTALS` (`8 -> 16`), and `MAX_HGOALS` (`8 -> 32`) so `1-18` (160 coins) and dense W4–W6 levels load every object, and updated coin popups to show the actual ascending combo score (`+50`, `+55`, `+60`...).
+- **Dedicated Horse Jumpscare**: Generated `gfx/horse_jumpscare.t3x` (`512x512` from `costume_horse.png`) and updated `draw_jumpscare()` to display the Horse jumpscare full-screen on `DEATH_HORSE` instead of falling back to Uncanny.
+- **Chuckle Coaster (`3-18`) Kart Containment**: Locked the cat inside the kart's collision bounds once `coaster_started` triggers and added a visual kart rim indicator so you can no longer dodge freely off the kart.
+- **Bring a Light (`3-10`) Ash Baby Jumpscare**: Generated missing `gfx/ashbaby.t3x`, matched Godot's `!MOD_EASY` gate on `ZONE_ASHBABY`, and fixed `draw_ashbaby()` alpha multiplication via `C2D_AlphaImageTint`.
+- **`2-10` Wall Bounce & Seam Physics**: Tightened corner-tie normal averaging in `physics.c` strictly to true bevel ties and merged contiguous rectangular `TileMapLayer` polygons in `tools/convert/levels.py` (`_merge_tile_polys`), eliminating upward seam bounces in chutes.
+- **First-Interaction SFX Preloading**: Expanded `PRELOAD_Q` (`64 -> 128`), preloaded coaster/alarm/siren gimmick SFX plus the active costume's `ghost_sfx`, and raised the New 3DS SFX cache cap to `28 MB` (vs `8 MB` on Old 3DS) via `APT_CheckNew3DS`.
 
 ## What's new in v1.0.1
 

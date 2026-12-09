@@ -51,11 +51,12 @@ static int16_t *mdata[MUSIC_BUFS];
 // every audio frame, so a long sound decode or file read on the worker can never starve it (that was
 // the stutter on real hardware, e.g. in the intro while every sound is decoded). mlock guards the music
 // decoder. The worker (audio_bg_step) decodes queued sounds; alock guards the sound table.
+static size_t sfx_budget = 8 * 1024 * 1024;
 static LightLock alock, mlock;
 static Thread mthread;
 static LightEvent mev;
 static volatile bool mrun;
-#define PRELOAD_Q 64
+#define PRELOAD_Q 128
 static char preload_q[PRELOAD_Q][64];
 static int q_head, q_tail;
 static volatile bool bg_on; // a worker is running; otherwise the game thread does the work
@@ -94,6 +95,9 @@ static void music_thread(void *arg) {
 
 bool audio_init(void) {
     if (R_FAILED(ndspInit())) return false;
+    bool n3ds = false;
+    APT_CheckNew3DS(&n3ds);
+    sfx_budget = n3ds ? (28 * 1024 * 1024) : (8 * 1024 * 1024);
     ok = true;
     LightLock_Init(&alock);
     LightLock_Init(&mlock);
@@ -179,7 +183,7 @@ static void evict_one_locked(void) {
 void audio_evict_unused(size_t target_free) {
     if (!ok) return;
     LightLock_Lock(&alock);
-    while (nsfx > 0 && (linearSpaceFree() < target_free || total_sfx_bytes > 10 * 1024 * 1024)) {
+    while (nsfx > 0 && (linearSpaceFree() < target_free || total_sfx_bytes > sfx_budget)) {
         int before = nsfx;
         evict_one_locked();
         if (nsfx == before) break;

@@ -393,6 +393,10 @@ def convert_menu(project, out):
     ab = os.path.join(tmp, "ashbaby.png")
     Image.open(project.fs("res://assetsNEW/graphics/gimmicks/ashbabyjumpscare.png")).convert("RGB").save(ab)
     tex3ds([ab], os.path.join(gfx, "ashbaby.t3x"), "rgb565")
+    # Horse boss jumpscare across both screens
+    hj = os.path.join(tmp, "horse_jumpscare.png")
+    Image.open(project.fs("res://assetsNEW/graphics/player/costume_horse.png")).convert("RGB").resize((512, 512), Image.LANCZOS).save(hj)
+    tex3ds([hj], os.path.join(gfx, "horse_jumpscare.t3x"), "rgb565")
     files, lines = [], []
     for i, (name, img, anchor) in enumerate(HUD.menu_entries(project)):
         p = os.path.join(tmp, "%02d_%s.png" % (i, name))

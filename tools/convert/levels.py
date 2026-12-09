@@ -598,6 +598,72 @@ def shape_polys(node, xf, layer_bits, out):
             out.append(("poly", layer_bits, [S.apply(xf, p) for p in pts]))
 
 
+def _merge_tile_polys(polys):
+    """Merge contiguous axis-aligned tile rectangles sharing collision bits so flat walls have no internal seams."""
+    other = []
+    by_bits = {}
+    for bits, pts in polys:
+        if len(pts) == 4:
+            xs = sorted({round(p[0], 3) for p in pts})
+            ys = sorted({round(p[1], 3) for p in pts})
+            if len(xs) == 2 and len(ys) == 2 and xs[1] > xs[0] and ys[1] > ys[0]:
+                area2 = 0.0
+                for k in range(4):
+                    x1, y1 = pts[k]
+                    x2, y2 = pts[(k + 1) % 4]
+                    area2 += x1 * y2 - x2 * y1
+                if abs(abs(area2) * 0.5 - (xs[1] - xs[0]) * (ys[1] - ys[0])) < 0.05:
+                    by_bits.setdefault(bits, []).append([
+                        min(p[0] for p in pts),
+                        min(p[1] for p in pts),
+                        max(p[0] for p in pts),
+                        max(p[1] for p in pts),
+                    ])
+                    continue
+        other.append((bits, pts))
+
+    def merge_h(rects):
+        rows = {}
+        for x0, y0, x1, y1 in rects:
+            rows.setdefault((round(y0, 2), round(y1, 2)), []).append([x0, y0, x1, y1])
+        out = []
+        for grp in rows.values():
+            grp.sort(key=lambda r: r[0])
+            cur = grp[0]
+            for r in grp[1:]:
+                if abs(cur[2] - r[0]) <= 0.05:
+                    cur[2] = max(cur[2], r[2])
+                else:
+                    out.append(cur)
+                    cur = r
+            out.append(cur)
+        return out
+
+    def merge_v(rects):
+        cols = {}
+        for x0, y0, x1, y1 in rects:
+            cols.setdefault((round(x0, 2), round(x1, 2)), []).append([x0, y0, x1, y1])
+        out = []
+        for grp in cols.values():
+            grp.sort(key=lambda r: r[1])
+            cur = grp[0]
+            for r in grp[1:]:
+                if abs(cur[3] - r[1]) <= 0.05:
+                    cur[3] = max(cur[3], r[3])
+                else:
+                    out.append(cur)
+                    cur = r
+            out.append(cur)
+        return out
+
+    out = list(other)
+    for bits, rects in by_bits.items():
+        rects = merge_v(merge_h(merge_v(rects)))
+        for x0, y0, x1, y1 in rects:
+            out.append((bits, [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]))
+    return out
+
+
 def convert_level(project, tc, res_path, out_dir, out_name, report):
     root = S.instantiate(project, res_path)
     for b in sorted(S.BINARY_SKIPPED):
@@ -968,7 +1034,7 @@ def convert_level(project, tc, res_path, out_dir, out_name, report):
         if n.type == "TileMapLayer" and id(n) in tile_groups:
             polys = []
             B.draw_tilemap(None, tc, project, n, S.global_xform(n), (1, 1, 1, 1), collect=polys)
-            for bits, pts in polys:
+            for bits, pts in _merge_tile_polys(polys):
                 shapes.append(("gpoly", bits, (tile_groups[id(n)][0], pts)))
             continue  # drawn on its own below
         if n.type == "TileMapLayer":
@@ -976,7 +1042,7 @@ def convert_level(project, tc, res_path, out_dir, out_name, report):
             if n.get("enabled", True) is not False:
                 polys = []
                 B.draw_tilemap(None, tc, project, n, xf, (1, 1, 1, 1), collect=polys)
-                for bits, pts in polys:
+                for bits, pts in _merge_tile_polys(polys):
                     shapes.append(("poly", bits, pts))
         if n.type in ("StaticBody2D", "AnimatableBody2D", "CharacterBody2D", "RigidBody2D"):
             bits = int(n.get("collision_layer", 1))

@@ -309,7 +309,7 @@ static void record_result(const char *id, int score, float time, int rank, int s
                        (level.flags & LF_HIDE_SCORING) != 0, wcount);
 }
 static C2D_SpriteSheet floor_u, floor_o, dyn_sheet;
-static C2D_SpriteSheet floor_u2, floor_o2, ashbaby_sheet; // lights-out pictures, 3-10's Ash Baby
+static C2D_SpriteSheet floor_u2, floor_o2, ashbaby_sheet, horse_jumpscare_sheet; // lights-out, 3-10 Ash Baby, W5 Horse
 static int ashbaby_a; // ash_baby_event.gd: jumpscare.modulate.a8, 254 falling by 2 a frame
 static bool goal_flag = true; // goal.gd has_flag
 static GameSettings gset;
@@ -372,7 +372,8 @@ static void unload_level(void) {
     if (floor_u2) C2D_SpriteSheetFree(floor_u2);
     if (floor_o2) C2D_SpriteSheetFree(floor_o2);
     if (ashbaby_sheet) C2D_SpriteSheetFree(ashbaby_sheet);
-    floor_u2 = floor_o2 = ashbaby_sheet = NULL;
+    if (horse_jumpscare_sheet) C2D_SpriteSheetFree(horse_jumpscare_sheet);
+    floor_u2 = floor_o2 = ashbaby_sheet = horse_jumpscare_sheet = NULL;
     ashbaby_a = 0;
     goal_flag = true;
     for (int t = 0; t < MAX_TILES; t++) {
@@ -438,6 +439,12 @@ static bool start_level_mode(int w, int l, int mode) {
             }
         }
         if (level.objs[i].type == OBJ_ASHBABY && !ashbaby_sheet) ashbaby_sheet = sheet_load(dp("gfx/ashbaby.t3x"));
+        if (level.objs[i].type == OBJ_HORSE && !horse_jumpscare_sheet)
+            horse_jumpscare_sheet = sheet_load(dp("gfx/horse_jumpscare.t3x"));
+    }
+    {
+        const CostumeDef *c = villa_cur_costume();
+        if (c && c->ghost_sfx[0]) sfx_preload(c->ghost_sfx);
     }
     for (int i = 0, t = 0; i < level.nobjs && t < MAX_TILES; i++) {
         const ObjDef *o = &level.objs[i];
@@ -902,6 +909,11 @@ static void draw_sprite(const char *name, vec2 screen, float px_per_unit, float 
 
 // the uncanny face, 480x480, across both screens as one stacked 400x480 picture (bottom screen is 40px in)
 static void draw_jumpscare(bool top) {
+    if (game.death_type == DEATH_HORSE && horse_jumpscare_sheet) {
+        C2D_DrawImageAt(C2D_SpriteSheetGetImage(horse_jumpscare_sheet, 0), top ? -40 : -80, top ? 0 : -240, 0.99f, NULL,
+                        480.0f / 512, 480.0f / 512);
+        return;
+    }
     const CostumeDef *c = villa_cur_costume();
     if (!jumpscare_sheet || (c && strcmp(c->ghost_tag, "g_uncanny") != 0 && spr_find(ghost_spr()) >= 0)) {
         draw_sprite(ghost_spr(), v2(top ? 200 : 160, 120), top ? 6.0f : 4.0f, 1, 0xFFFFFFFF, 0);
@@ -933,7 +945,7 @@ static u32 lit(bool affected) {
 static void draw_ashbaby(bool top) {
     if (!ashbaby_sheet || ashbaby_a <= 0) return;
     C2D_ImageTint t;
-    C2D_PlainImageTint(&t, C2D_Color32(255, 255, 255, ashbaby_a), 0);
+    C2D_AlphaImageTint(&t, ashbaby_a / 255.0f);
     C2D_DrawImageAt(C2D_SpriteSheetGetImage(ashbaby_sheet, 0), top ? -40 : -80, top ? 0 : -240, 0.98f, &t,
                     480.0f / 512, 480.0f / 512);
 }
@@ -1176,6 +1188,15 @@ static void draw_course(void) {
                 for (float rx = l - scroll; rx < l + cw; rx += 32.0f)
                     C2D_DrawRectSolid(rx, ly - 4, 0.13f, 4, 8, C2D_Color32(160, 110, 60, 180));
             }
+            if (!game.coaster_done) {
+                vec2 ka = world_to_screen(v2(-256.0f, 8.0f)), kb = world_to_screen(v2(-80.0f, 152.0f));
+                float kw = kb.x - ka.x, kh = kb.y - ka.y, bw = fmaxf(2.0f, 3.0f * k);
+                u32 rim = C2D_Color32(255, 230, 60, 235);
+                C2D_DrawRectSolid(ka.x, ka.y, 0.45f, kw, bw, rim);
+                C2D_DrawRectSolid(ka.x, kb.y - bw, 0.45f, kw, bw, rim);
+                C2D_DrawRectSolid(ka.x, ka.y, 0.45f, bw, kh, rim);
+                C2D_DrawRectSolid(kb.x - bw, ka.y, 0.45f, bw, kh, rim);
+            }
         }
         ui_z = 0.72f;
         for (int sl = 0; sl < 4; sl++) {
@@ -1410,7 +1431,8 @@ static void draw_course(void) {
     for (int c = 0; c < game.nscoins; c++) // smiley_coin.gd: how many of the ring's coins so far
         if (game.scoins[c].popup > 0) popup_text(game.scoins[c].pos, game.scoins[c].count, game.scoins[c].popup);
     for (int i = 0; i < game.ncoins; i++)
-        if (game.coins[i].popup > 0) popup_text(game.coins[i].pos, game.coins[i].score, game.coins[i].popup);
+        if (game.coins[i].popup > 0 && game.coins[i].popup_score > 0)
+            popup_text(game.coins[i].pos, game.coins[i].popup_score, game.coins[i].popup);
     for (int i = 0; i < game.nbodies; i++)
         if (game.bodies[i].popup > 0) popup_text(game.bodies[i].pos, game.bodies[i].popup_score, game.bodies[i].popup);
     for (int i = 0; i < game.nkeys; i++)
@@ -2467,7 +2489,9 @@ static const char *const PRELOAD[] = {
     "menu/pthru_start.ogg", "gimmicks/prism_gate_shatter.ogg", "gimmicks/boss_chargeup.ogg",
     "gimmicks/boss_charge.ogg", "gimmicks/boss_bump.ogg", "gimmicks/boss_hurt1.ogg", "gimmicks/boss_hurt2.ogg",
     "gimmicks/boss_hurt3.ogg", "game/resultsBang.ogg", "gimmicks/bossgoal_launch.ogg", "gimmicks/metronome.ogg",
-    "gimmicks/rhythm_block.ogg", "gimmicks/polyrhythm_block.ogg"};
+    "gimmicks/rhythm_block.ogg", "gimmicks/polyrhythm_block.ogg",
+    "gimmicks/coaster.ogg", "gimmicks/coaster_indicator_coin.ogg", "gimmicks/coaster_indicator_ghost.ogg",
+    "gimmicks/boss_alarm.ogg", "gimmicks/policesiren.ogg"};
 
 // ---------------------------------------------------------------- loading behind the intro
 // The intro needs only its own art, the sprites (Canny), the top background and the font. Everything

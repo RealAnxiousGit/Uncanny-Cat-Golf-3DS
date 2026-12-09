@@ -198,10 +198,14 @@ bool level_load(LevelDef *lv, const char *path) {
             const Shape *s = &lv->shapes[i];
             int cx0 = (int)((s->x0 + lv->bounds) * inv), cy0 = (int)((s->y0 + lv->bounds) * inv);
             int cx1 = (int)((s->x1 + lv->bounds) * inv), cy1 = (int)((s->y1 + lv->bounds) * inv);
-            if (cx0 < 0) cx0 = 0; if (cx0 >= PHYS_GRID_N) cx0 = PHYS_GRID_N - 1;
-            if (cy0 < 0) cy0 = 0; if (cy0 >= PHYS_GRID_N) cy0 = PHYS_GRID_N - 1;
-            if (cx1 < 0) cx1 = 0; if (cx1 >= PHYS_GRID_N) cx1 = PHYS_GRID_N - 1;
-            if (cy1 < 0) cy1 = 0; if (cy1 >= PHYS_GRID_N) cy1 = PHYS_GRID_N - 1;
+            if (cx0 < 0) cx0 = 0;
+            if (cx0 >= PHYS_GRID_N) cx0 = PHYS_GRID_N - 1;
+            if (cy0 < 0) cy0 = 0;
+            if (cy0 >= PHYS_GRID_N) cy0 = PHYS_GRID_N - 1;
+            if (cx1 < 0) cx1 = 0;
+            if (cx1 >= PHYS_GRID_N) cx1 = PHYS_GRID_N - 1;
+            if (cy1 < 0) cy1 = 0;
+            if (cy1 >= PHYS_GRID_N) cy1 = PHYS_GRID_N - 1;
             for (int cy = cy0; cy <= cy1; cy++)
                 for (int cx = cx0; cx <= cx1; cx++) lv->grid_off[cy * PHYS_GRID_N + cx + 1]++;
         }
@@ -213,10 +217,14 @@ bool level_load(LevelDef *lv, const char *path) {
             const Shape *s = &lv->shapes[i];
             int cx0 = (int)((s->x0 + lv->bounds) * inv), cy0 = (int)((s->y0 + lv->bounds) * inv);
             int cx1 = (int)((s->x1 + lv->bounds) * inv), cy1 = (int)((s->y1 + lv->bounds) * inv);
-            if (cx0 < 0) cx0 = 0; if (cx0 >= PHYS_GRID_N) cx0 = PHYS_GRID_N - 1;
-            if (cy0 < 0) cy0 = 0; if (cy0 >= PHYS_GRID_N) cy0 = PHYS_GRID_N - 1;
-            if (cx1 < 0) cx1 = 0; if (cx1 >= PHYS_GRID_N) cx1 = PHYS_GRID_N - 1;
-            if (cy1 < 0) cy1 = 0; if (cy1 >= PHYS_GRID_N) cy1 = PHYS_GRID_N - 1;
+            if (cx0 < 0) cx0 = 0;
+            if (cx0 >= PHYS_GRID_N) cx0 = PHYS_GRID_N - 1;
+            if (cy0 < 0) cy0 = 0;
+            if (cy0 >= PHYS_GRID_N) cy0 = PHYS_GRID_N - 1;
+            if (cx1 < 0) cx1 = 0;
+            if (cx1 >= PHYS_GRID_N) cx1 = PHYS_GRID_N - 1;
+            if (cy1 < 0) cy1 = 0;
+            if (cy1 >= PHYS_GRID_N) cy1 = PHYS_GRID_N - 1;
             for (int cy = cy0; cy <= cy1; cy++)
                 for (int cx = cx0; cx <= cx1; cx++) {
                     int cell = cy * PHYS_GRID_N + cx;

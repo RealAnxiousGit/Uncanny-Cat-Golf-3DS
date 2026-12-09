@@ -332,6 +332,85 @@ int main(int argc, char **argv) {
             CHECK(g.progress == PROG_NORMAL, "5-03 completes PS_WINFAKE with PROG_NORMAL");
             level_free(&lv);
         }
+
+        // 19. 1-18 Rest Stop: loads all 160 coins, ascending combo popup_score, resets after shot
+        snprintf(p, sizeof(p), "%s/levels/w1/1_18.txt", romfs);
+        if (level_load(&lv, p)) {
+            set = (GameSettings){1.0f, false, true, 0, false, 0};
+            game_start(&g, &lv, MODE_NORMAL, &set);
+            wait_active(&g);
+            CHECK(g.ncoins == 160, "1-18 loads all 160 coins");
+            g.pstate = PS_MOVING;
+            g.moving_type = 0;
+            g.vel = v2(300.0f, 0);
+            int expected[3] = {50, 55, 60};
+            for (int k = 0; k < 3; k++) {
+                g.pos = g.coins[k].pos;
+                game_tick(&g, &(GameInput){0});
+                CHECK(g.coins[k].taken && g.coins[k].popup_score == expected[k],
+                      "1-18 awards ascending coin combo popup_score in one shot");
+            }
+            CHECK(g.level_bonus == 165, "1-18 ascending combo totals 50+55+60 = 165");
+            g.vel = v2(5.0f, 0);
+            game_tick(&g, &(GameInput){0}); // naturally stops into PS_IDLE and resets coin_multiplier
+            CHECK(g.pstate == PS_IDLE, "1-18 slows down into PS_IDLE");
+            game_tick(&g, &(GameInput){.mouse = v2(0, 0), .click_pressed = true, .click_down = true});
+            game_tick(&g, &(GameInput){.mouse = v2(40, 0), .click_released = true});
+            CHECK(g.pstate == PS_MOVING && g.coin_multiplier == 0, "1-18 second shot starts moving and resets coin_multiplier");
+            g.pos = g.coins[3].pos;
+            game_tick(&g, &(GameInput){0});
+            CHECK(g.coins[3].taken && g.coins[3].popup_score == 50,
+                  "1-18 coin combo resets to 50 after shot ends");
+            level_free(&lv);
+        }
+
+        // 20. 2-10 Vertical Chute: merged tile walls never reverse downward drift upward
+        snprintf(p, sizeof(p), "%s/levels/w2/2_10.txt", romfs);
+        if (level_load(&lv, p)) {
+            set = (GameSettings){1.0f, false, true, 0, false, 0};
+            game_start(&g, &lv, MODE_NORMAL, &set);
+            wait_active(&g);
+            g.pstate = PS_MOVING;
+            g.pos = v2(-288.0f, -288.0f);
+            g.vel = v2(875.0f, 80.0f);
+            bool never_up = true;
+            for (int i = 0; i < 900; i++) {
+                game_tick(&g, &(GameInput){0});
+                if (g.pstate == PS_MOVING && g.vel.y < -0.5f) {
+                    never_up = false;
+                    break;
+                }
+                if (g.pos.y > 240.0f) break;
+            }
+            CHECK(never_up && g.pos.y > 150.0f, "2-10 chute stays downward without upward seam bounce");
+            level_free(&lv);
+        }
+
+        // 21. 3-18 Chuckle Coaster: player stays locked inside kart even on 800 px/s shots
+        snprintf(p, sizeof(p), "%s/levels/w3/3_18.txt", romfs);
+        if (level_load(&lv, p)) {
+            set = (GameSettings){1.0f, false, true, 0, false, MOD_JUMPY};
+            game_start(&g, &lv, MODE_NORMAL, &set);
+            wait_active(&g);
+            g.pstate = PS_MOVING;
+            g.pos = v2(-168.0f, 84.0f);
+            g.vel = v2(0, 0);
+            game_tick(&g, &(GameInput){0});
+            CHECK(g.coaster_started, "3-18 starts coaster when entering ZONE_COASTER");
+            vec2 dirs[4] = {v2(800, 0), v2(-800, 0), v2(0, 800), v2(0, -800)};
+            bool stayed_in_kart = true;
+            for (int d = 0; d < 4; d++) {
+                g.pstate = PS_MOVING;
+                g.vel = dirs[d];
+                for (int t = 0; t < 30; t++) {
+                    game_tick(&g, &(GameInput){0});
+                    if (g.pos.x < -256.5f || g.pos.x > -79.5f || g.pos.y < 7.5f || g.pos.y > 152.5f)
+                        stayed_in_kart = false;
+                }
+            }
+            CHECK(stayed_in_kart, "3-18 keeps player locked inside kart boundaries");
+            level_free(&lv);
+        }
     }
 
     printf("modtest: all %d checks passed!\n", tests_run);

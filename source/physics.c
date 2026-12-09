@@ -260,10 +260,10 @@ Collision phys_move_circle(const LevelDef *lv, vec2 *pos, float r, vec2 motion, 
                 }
             }
         }
-        if (nr > 1 && deepest > 0) {
+        if (nr > 1 && deepest > 0 && fabsf(n.x) > 0.05f && fabsf(n.y) > 0.05f) {
             vec2 sum = v2(0, 0);
             for (int k = 0; k < nr; k++)
-                if (rests[k].d >= deepest - 0.1f) sum = v2add(sum, rests[k].n);
+                if (rests[k].d >= deepest - 1e-4f) sum = v2add(sum, rests[k].n);
             if (v2len2(sum) > 1e-6f) n = v2norm(sum);
         }
         col.hit = true;
