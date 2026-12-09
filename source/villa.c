@@ -28,7 +28,7 @@ void villa_load_catalogs(void) {
             char *t5 = strchr(t4, '\t'); if (!t5) continue; *t5++ = 0;
             char *t6 = strchr(t5, '\t');
             if (t6) *t6++ = 0;
-            snprintf(c->id, sizeof(c->id), "%s", p);
+            snprintf(c->id, sizeof(c->id), "%.23s", p);
             snprintf(c->name_key, sizeof(c->name_key), "%s", t1);
             snprintf(c->spr_tag, sizeof(c->spr_tag), "%s", t2);
             snprintf(c->ghost_tag, sizeof(c->ghost_tag), "%s", t3);

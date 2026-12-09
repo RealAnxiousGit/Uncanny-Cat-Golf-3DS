@@ -150,13 +150,6 @@ static Sfx *find_locked(const char *rel) {
     return NULL;
 }
 
-static Sfx *find(const char *rel) {
-    LightLock_Lock(&alock);
-    Sfx *s = find_locked(rel);
-    LightLock_Unlock(&alock);
-    return s;
-}
-
 static bool sfx_is_playing_locked(const Sfx *s) {
     for (int ch = 0; ch < SFX_CHANNELS; ch++) {
         if (ndspChnIsPlaying(1 + ch) && sfx_wbuf[ch].data_pcm16 == s->pcm) return true;

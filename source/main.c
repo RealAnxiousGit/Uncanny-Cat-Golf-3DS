@@ -701,11 +701,11 @@ static void play_events(uint64_t ev) {
     if (ev & EV_COIN) sfx_play("collectibles/coin.ogg", 1, 1);
     if (ev & EV_DEATH_WALL) sfx_play("minigame/meowl_die.ogg", 1, 1);
     if (ev & EV_OB) sfx_play("game/deathOB.ogg", 1, 1);
-    if (ev & EV_BURST) sfx_play("player/burst.ogg", 1, 1);
+    if (ev & EV_BURST) sfx_play("collectibles/boost.ogg", 1, 1);
     if (ev & EV_PARRY) sfx_play("player/parry.ogg", 1, 1);
     if (ev & EV_BUDDY_DIE) play_jumpscare_sfx();
-    if (ev & EV_MISSILE_DING) sfx_play("gimmicks/timer_tick.ogg", 1.5f, 1);
-    if (ev & EV_MISSILE_BOOM) sfx_play("gimmicks/explosion1.ogg", 1, 1);
+    if (ev & EV_MISSILE_DING) sfx_play("modifier/missile_ding.ogg", 1, 1);
+    if (ev & EV_MISSILE_BOOM) sfx_play("modifier/missile_boom.ogg", 1, 1);
     if (ev & EV_LAUNCH_DIZZY) sfx_play("player/hit_dizzy.ogg", game.launch_pitch, 1);
     if (ev & EV_MAGIC) sfx_play("gimmicks/magic_1.ogg", 1, 1);
     if (ev & EV_GOLDEN_TEE) {
@@ -2491,7 +2491,7 @@ static const char *const PRELOAD[] = {
     "gimmicks/boss_hurt3.ogg", "game/resultsBang.ogg", "gimmicks/bossgoal_launch.ogg", "gimmicks/metronome.ogg",
     "gimmicks/rhythm_block.ogg", "gimmicks/polyrhythm_block.ogg",
     "gimmicks/coaster.ogg", "gimmicks/coaster_indicator_coin.ogg", "gimmicks/coaster_indicator_ghost.ogg",
-    "gimmicks/boss_alarm.ogg", "gimmicks/policesiren.ogg"};
+    "gimmicks/boss_alarm.ogg", "gimmicks/policesiren.ogg", "modifier/missile_ding.ogg", "modifier/missile_boom.ogg"};
 
 // ---------------------------------------------------------------- loading behind the intro
 // The intro needs only its own art, the sprites (Canny), the top background and the font. Everything

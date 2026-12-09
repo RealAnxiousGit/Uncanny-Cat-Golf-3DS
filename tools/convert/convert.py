@@ -639,6 +639,7 @@ def convert_audio(project, out):
         ("res://assetsNEW/music/phone", "phone/"),
         ("res://assetsNEW/music/soundTestExclusive", "soundTestExclusive/"),
         ("res://assetsNEW/music/costume", "costume/"),
+        ("res://assetsNEW/music/minigames", "minigames/"),
     )
     copied = {fn for fn in os.listdir(mdir) if fn.endswith(".ogg")}
     for res_dir, sub in extra_dirs:

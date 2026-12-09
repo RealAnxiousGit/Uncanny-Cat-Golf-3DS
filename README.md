@@ -13,7 +13,7 @@ Status: **v1.0.2** — full main game playable on New 3DS and Old 3DS (113 level
 - **Chuckle Coaster (`3-18`) Kart Containment**: Locked the cat inside the kart's collision bounds once `coaster_started` triggers and added a visual kart rim indicator so you can no longer dodge freely off the kart.
 - **Bring a Light (`3-10`) Ash Baby Jumpscare**: Generated missing `gfx/ashbaby.t3x`, matched Godot's `!MOD_EASY` gate on `ZONE_ASHBABY`, and fixed `draw_ashbaby()` alpha multiplication via `C2D_AlphaImageTint`.
 - **`2-10` Wall Bounce & Seam Physics**: Tightened corner-tie normal averaging in `physics.c` strictly to true bevel ties and merged contiguous rectangular `TileMapLayer` polygons in `tools/convert/levels.py` (`_merge_tile_polys`), eliminating upward seam bounces in chutes.
-- **First-Interaction SFX Preloading**: Expanded `PRELOAD_Q` (`64 -> 128`), preloaded coaster/alarm/siren gimmick SFX plus the active costume's `ghost_sfx`, and raised the New 3DS SFX cache cap to `28 MB` (vs `8 MB` on Old 3DS) via `APT_CheckNew3DS`.
+- **First-Interaction SFX Preloading & Modifier Audio**: Expanded `PRELOAD_Q` (`64 -> 128`), preloaded coaster/alarm/siren/missile gimmick SFX plus the active costume's `ghost_sfx`, fixed `Burst` (`collectibles/boost.ogg`) and `Missiles` (`modifier/missile_ding.ogg`, `modifier/missile_boom.ogg`) SFX paths, included all 6 minigame tracks (`music/minigames/*.ogg`) needed by Sound Test, merged Endless Shuffle `E_00`–`E_09` tile polygons (`E_08`: `4352 -> 47`), and raised the New 3DS SFX cache cap to `28 MB` (vs `8 MB` on Old 3DS) via `APT_CheckNew3DS`.
 
 ## What's new in v1.0.1
 
