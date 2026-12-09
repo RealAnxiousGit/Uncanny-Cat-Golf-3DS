@@ -1,0 +1,77 @@
+# Dependencies & VCS
+**/node_modules/
+**/.git/
+**/.venv/
+**/venv/
+**/__pycache__/
+**/*.pyc
+
+# .NET & C# Build Artifacts
+**/bin/
+**/obj/
+**/.vs/
+**/TestResults/
+**/*.Designer.cs
+
+# Build & Cache Artifacts
+**/target/
+**/dist/
+**/build/
+**/.next/
+**/.cache/
+**/coverage/
+**/*.tsbuildinfo
+
+# Lockfiles & Logs
+package-lock.json
+yarn.lock
+pnpm-lock.yaml
+Cargo.lock
+*.lock
+*.log
+
+# Secrets — NEVER index
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/secrets.*
+**/credentials*
+
+# Binary, Media & Release Archives
+*.exe
+*.dll
+*.pdb
+*.so
+*.a
+*.o
+*.cia
+*.3dsx
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.webp
+*.ico
+*.mp4
+*.mov
+*.mp3
+*.wav
+*.ogg
+*.zip
+*.7z
+*.tar.gz
+*.AppImage
+
+# Large Static Folders & Backups
+Fruit Slicer Builds/
+Fruit Slicer 1.0 Previews/
+Fruit Slicer 1.2 Preview/
+Fruit Slicer 1.2 Previews/
+Fruit Slicer Trailer Footage/
+FruitSlicerPromo/
+releases/
+.tools/
+toolkits/
+memory-backup*/
+graphify-out/graph.json

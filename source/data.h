@@ -9,7 +9,7 @@
 // reads it from here and writes it into the folder's ucg-data.txt.
 #define DATA_FORMAT 1
 #ifndef UCG_GAME_VERSION
-#define UCG_GAME_VERSION "?"
+#define UCG_GAME_VERSION "1.0.3"
 #endif
 
 enum { DATA_OK, DATA_MISSING, DATA_WRONG_VERSION };
