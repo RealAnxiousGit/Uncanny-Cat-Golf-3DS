@@ -2,8 +2,6 @@
 
 A Nintendo 3DS port of [Uncanny Cat Golf](https://slappyhappy2000.itch.io/uncanny-cat-golf) by SH2K (SlappyHappy2000), Haze Weathers, mbx8rt, Penny Rigate, greenhead352, bibizu and the rest of the Canny Crew.
 
-**This repository contains no part of the game.** No art, music, sounds, levels or text. Everything the 3DS build shows or plays is converted at build time from the game's own source download on itch.io, which you get yourself.
-
 Status: **v1.0.2** — full main game playable on New 3DS and Old 3DS (113 levels across Worlds 0–6, Playthroughs & 15 Modifiers, Endless Shuffle, Summer Villa, Bort Bash, and self-contained `.3dsx` + `.cia`).
 
 ## What's new in v1.0.2
@@ -55,17 +53,6 @@ SOURCE=/path/to/uncanny-cat-golf-source ./build.sh convert
 ```
 
 `./build.sh 3ds PROFILE=1` builds a copy that writes `sdmc:/ucg_prof.txt`: every frame whose work takes over 12 ms, split into parts, to find stutters. Music, sound decoding, the thoughts clips and save writes run on a second thread (`source/worker.c`); level loads happen while the screen is faded to black.
-
-## Where the game's files live
-
-The game reads its converted files from `sdmc:/3ds/Uncanny Cat Golf/` when that folder is there, and otherwise from inside the built-in RomFS (`.3dsx` and `.cia` release builds are self-contained).
-
-```
-LEAN=1 ./build.sh 3ds   # lean build: about 750 KB, only the port's own art inside (romfs/port/)
-./build.sh sdcard       # the game's files as the "Uncanny Cat Golf" folder for the SD card's 3ds/ folder
-```
-
-The port's own art (the intro credits and NickBin's logo) is made by `tools/convert/credits.py` from `port-art/` and never uses the game's files; `port-art/README.md` lists where each picture comes from.
 
 ## When the game gets an update
 
